@@ -17,7 +17,7 @@ libfuzzer-sys = "0.4"
 opal-core = { path = "../crates/opal-core" }
 opal-pm = { path = "../crates/opal-pm" }
 opal-bundler = { path = "../crates/opal-bundler", features = ["oracle"] }
-serde_json = "1"
+serde_json = "1.0.157"
 oxc_allocator = "0.152.0"
 oxc_parser = "0.152.0"
 oxc_span = "0.152.0"
