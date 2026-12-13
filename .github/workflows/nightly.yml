@@ -15,6 +15,10 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # -Zsanitizer and cargo-fuzz are unstable, so the nightly is pinned: a new
+  # nightly breaking a build should be a commit that moves this date, not a
+  # red night. The address-sanitizer and fuzz jobs share it.
+  NIGHTLY: nightly-2026-10-01
 
 concurrency:
   group: nightly
@@ -32,6 +36,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show
       - name: Cache cargo
@@ -82,6 +88,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show
       - name: Cache cargo
@@ -124,6 +132,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show
       - name: Cache cargo
@@ -164,6 +174,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show
       - name: Cache cargo
@@ -208,14 +220,11 @@ jobs:
   # not a wrong answer at random. The scripts are opal-cli's
   # tests/memory-safety/, which the ordinary suite also runs. ASan intercepts
   # readv/writev and the rest, so a syscall into freed memory is caught too.
-  # The nightly is pinned: -Zsanitizer is unstable, and a new nightly breaking
-  # the build should be a commit that moves this date, not a red night.
+  # The nightly is the workflow's NIGHTLY.
   address-sanitizer:
     name: AddressSanitizer (runtime)
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      NIGHTLY: nightly-2026-10-01
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -241,3 +250,77 @@ jobs:
             work="$(mktemp -d)"
             (cd "$work" && "$opal" run "$GITHUB_WORKSPACE/$script")
           done
+
+  # npm-cross-check.rs's real app, which ci.yml skips. Its open ranges reach
+  # whatever the registry published today, so a failure here is news about
+  # the ecosystem as often as about opal: the known difference with npm grew,
+  # shrank, or moved to another package. Either way it is a decision about
+  # that difference and an edit to the test's expectation, not a retry.
+  npm-real-app:
+    name: npm cross-check (real app, today's registry)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup show
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: V8's static library
+        uses: ./.github/actions/rusty-v8
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Cross-check
+        run: |
+          cargo test -p opal-pm --test npm-cross-check -- --ignored --nocapture --exact \
+            test_known_difference_on_a_real_app_is_reuse_and_bundled_dependencies_only
+
+  # fuzz/: no other workflow builds the targets, so a change to a parser's
+  # API could break one unnoticed. Every target is built, and each runs for
+  # a minute from its seeds and dictionary. That is a smoke test, not a
+  # campaign (fuzz/README.md has those); it does catch a target that no
+  # longer starts, and a regression that the seeds reach. bundle_graph is
+  # built and not run: it spawns node twice per input, so a minute is a few
+  # thousand inputs, and its long runs use the generator's own driver.
+  fuzz:
+    name: Fuzz targets (build all, 60 s each)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned nightly
+        run: rustup toolchain install "$NIGHTLY" --profile minimal
+      - name: Install cargo-fuzz
+        run: cargo "+$NIGHTLY" install --locked cargo-fuzz@0.13.2
+      - name: Build every target
+        working-directory: fuzz
+        run: cargo "+$NIGHTLY" fuzz build
+      - name: Run each target
+        working-directory: fuzz
+        run: |
+          set -euo pipefail
+          for target in $(cargo "+$NIGHTLY" fuzz list); do
+            [ "$target" = bundle_graph ] && continue
+            corpus=(); [ -d "seeds/$target" ] && mkdir -p "corpus/$target" && corpus=("corpus/$target" "seeds/$target")
+            dict=(); [ -f "$target.dict" ] && dict=("-dict=$target.dict")
+            echo "== $target"
+            cargo "+$NIGHTLY" fuzz run "$target" "${corpus[@]}" -- \
+              -max_total_time=60 -timeout=10 "${dict[@]}"
+          done
+      # A crash is written to fuzz/artifacts/<target>/; keep it so it can
+      # become a named test.
+      - name: Upload what crashed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/
+          if-no-files-found: ignore

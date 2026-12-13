@@ -6,9 +6,23 @@ on:
   pull_request:
     branches: [master]
 
+# Every job builds the workspace, which runs every dependency's build script,
+# so none of them gets a token that can write to the repository.
+permissions:
+  contents: read
+
+# A new push to a pull request makes the run on its previous commit moot.
+# Pushes to master are never cancelled: each commit there keeps its result.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
+# Each job's timeout-minutes is a backstop for a hang, not a budget: 30 is
+# about six times the slowest successful run of any job (December 2026),
+# where the default would let a stuck job hold a runner for six hours.
 jobs:
   ci:
     name: CI (${{ matrix.os }})
@@ -18,9 +32,12 @@ jobs:
         # Native Windows is out of scope for v1 (PRD §5) — no windows-latest job.
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Toolchain, channel, and components (rustfmt, clippy) are pinned in
       # rust-toolchain.toml — `rustup show` installs whatever it declares
@@ -53,9 +70,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show
       - name: Format
@@ -73,6 +93,27 @@ jobs:
             echo "::error::pin each action above to a full commit hash, with its version in a comment"
             exit 1
           fi
+      # `success` is the only required check, so a job it doesn't need can
+      # fail without stopping a merge. The benchmark is the one job left out
+      # on purpose: it is tracked, never gated.
+      - name: Every job gates the merge
+        shell: python3 {0}
+        run: |
+          import re
+          import sys
+
+          text = open(".github/workflows/ci.yml").read()
+          jobs_block = text.split("\njobs:\n", 1)[1]
+          jobs = set(re.findall(r"^  ([a-z0-9-]+):$", jobs_block, re.M))
+          success = jobs_block.split("\n  success:\n", 1)[1]
+          needs_block = success.split("    needs:\n", 1)[1]
+          needs = set(re.findall(r"^      - ([a-z0-9-]+)$", needs_block.split("    runs-on:", 1)[0], re.M))
+          missing = sorted(jobs - needs - {"success", "benchmark"})
+          unknown = sorted(needs - jobs)
+          if missing or unknown:
+              print(f"::error::success.needs is missing {missing} and names jobs that don't exist {unknown}")
+              sys.exit(1)
+          print(f"success needs all {len(needs)} gated jobs")
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -90,9 +131,12 @@ jobs:
   compatibility-install:
     name: npm compatibility (install)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show
       - name: Cache cargo
@@ -107,9 +151,12 @@ jobs:
   compatibility-execute:
     name: npm compatibility (execute)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show
       - name: Cache cargo
@@ -134,9 +181,12 @@ jobs:
   npm-cross-check:
     name: npm cross-check (resolution)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show
       - name: Cache cargo
@@ -149,8 +199,12 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
+      # The real-app case runs in nightly.yml: its tree is whatever the
+      # registry published today, so it can fail with nothing here changed.
       - name: Cross-check
-        run: cargo test -p opal-pm --test npm-cross-check -- --ignored --nocapture
+        run: |
+          cargo test -p opal-pm --test npm-cross-check -- --ignored --nocapture \
+            --skip test_known_difference_on_a_real_app_is_reuse_and_bundled_dependencies_only
 
   # `opal run` held to `npm run` on the same package.json: stdout, exit
   # status, and the environment a script sees, minus an explicit allowlist
@@ -159,9 +213,12 @@ jobs:
   npm-run-cross-check:
     name: npm cross-check (scripts)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show
       - name: Cache cargo
@@ -190,9 +247,12 @@ jobs:
   node-cross-check:
     name: node cross-check (runtime)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show
       - name: Cache cargo
@@ -217,9 +277,12 @@ jobs:
   bundler-differential:
     name: Bundler differential (Node oracle)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show
       - name: Cache cargo
@@ -246,9 +309,12 @@ jobs:
   bundler-test262:
     name: Bundler test262
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show
       - name: Cache cargo
@@ -275,9 +341,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show
       - name: Cache cargo
@@ -300,6 +369,7 @@ jobs:
     name: Bundle checksums match across OSes
     needs: bundler-checksums
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Download
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -316,9 +386,12 @@ jobs:
   dependency-policy:
     name: Dependency policy (cargo-deny)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show
       # Pinned for the same reason: a new cargo-deny release must not be able
@@ -337,12 +410,20 @@ jobs:
   # program run on the same runner. Budgets are in
   # benchmarks/runtime-budget.json; a change that needs more rebases them and
   # says why. Times are measured by `compare-runtimes.py bench`, not here.
+  #
+  # The image is pinned, never ubuntu-latest: page faults move with the
+  # kernel and libc, and GitHub moving `latest` to a new image put every
+  # pull request a few dozen faults over budget with no change to opal.
+  # Moving to a new image is a commit that rebases the budgets.
   startup-budget:
     name: Startup budget (syscalls, page faults)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show
       - name: Cache cargo
@@ -371,13 +452,19 @@ jobs:
   # only shows time spent waiting on round trips. The scaffold run has a real
   # tree's bytes and a bandwidth limit, which is what bounds a real cold
   # install; it is the one to read for download changes.
+  #
+  # Pinned to the startup budget's image, so a move of ubuntu-latest can't
+  # show up in the tracked numbers as a change to opal.
   benchmark:
     name: Install benchmark (tracked, not gated)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
     continue-on-error: true
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show
       - name: Cache cargo
@@ -423,3 +510,41 @@ jobs:
         with:
           name: install-benchmark
           path: bench/*.json
+
+  # The one check the master ruleset requires. Requiring each job by name
+  # left most of them out: a pull request could merge with clippy, the
+  # bundler, or the node cross-check red. This job passes only if every job
+  # in `needs` succeeded, and the lint job fails if a job in this file is
+  # missing from that list, so a new job is gated without a ruleset edit.
+  # `always()` makes it report even when a job it needs failed: otherwise it
+  # would be skipped, and a skipped required check reads as a pass.
+  success:
+    name: CI succeeded
+    if: always()
+    needs:
+      - ci
+      - lint
+      - compatibility-install
+      - compatibility-execute
+      - npm-cross-check
+      - npm-run-cross-check
+      - node-cross-check
+      - bundler-differential
+      - bundler-test262
+      - bundler-checksums
+      - bundler-checksums-compare
+      - dependency-policy
+      - startup-budget
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.value.result)\t\(.key)"'
+          failed="$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result != "success") | .key] | join(", ")')"
+          if [ -n "$failed" ]; then
+            echo "::error::did not succeed: $failed"
+            exit 1
+          fi

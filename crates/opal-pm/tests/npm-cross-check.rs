@@ -512,6 +512,10 @@ fn next_scaffold() -> Value {
     })
 }
 
+// Runs nightly, not on every push (.github/workflows/nightly.yml). The app's
+// open ranges reach whatever the registry published today, and a new release
+// of one package in its tree changes the difference without a commit here:
+// on every push, it failed pull requests that changed nothing it reads.
 #[test]
 #[ignore = "reaches the public registry and needs npm"]
 fn test_known_difference_on_a_real_app_is_reuse_and_bundled_dependencies_only() {

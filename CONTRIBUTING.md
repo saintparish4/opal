@@ -6,7 +6,7 @@ Opal is a Cargo workspace. You can work on it from macOS, Linux, or WSL2; native
 
 You need three things:
 
-- **Rust**, installed with [rustup](https://rustup.rs) rather than your distro's `rust`/`cargo` packages. [`rust-toolchain.toml`](./rust-toolchain.toml) pins the `stable` channel along with `rustfmt` and `clippy`, and rustup picks it up when you run `cargo` in the repo.
+- **Rust**, installed with [rustup](https://rustup.rs) rather than your distro's `rust`/`cargo` packages. [`rust-toolchain.toml`](./rust-toolchain.toml) pins the Rust version CI uses, along with `rustfmt` and `clippy`, and rustup picks it up when you run `cargo` in the repo.
 - **A C compiler.** `blake3` and `ring` compile some C during the build. On Debian/Ubuntu, install `build-essential`; on macOS, run `xcode-select --install`.
 - **git.**
 

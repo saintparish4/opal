@@ -1,5 +1,9 @@
 [toolchain]
-channel = "stable"
+# A version, not `stable`: a new Rust release brings new clippy lints, which
+# can turn a pull request red that changed nothing, and changes the compiler
+# behind a release binary without a commit saying so. Moving it is a commit
+# of its own, with any lint fixes the new version asks for.
+channel = "1.100.1"
 components = ["rustfmt", "clippy", "rust-analyzer"]
 targets = [
     "x86_64-unknown-linux-gnu",
