@@ -42,6 +42,29 @@ Cargo.lock  text eol=lf linguist-generated
 tests/fixtures/**  linguist-vendored
 node_modules/**    -diff linguist-vendored
 
+# --- Third-party JavaScript the runtime embeds: keep out of language stats ---
+# Node's own library, copied unmodified from the pinned release by update.sh
+# (the list is in FILES), and cjs-module-lexer. Without these, GitHub reports
+# the repo as mostly JavaScript.
+crates/opal-runtime/js/node/**/*.js           linguist-vendored
+crates/opal-runtime/js/opal/internal/deps/**  linguist-vendored
+
+# --- Output of the port scripts in crates/opal-test/port/ ---
+# Jest, chalk and Vitest, rewritten to CommonJS; each file says "Do not edit
+# by hand". Marked generated so they leave the language stats and collapse in
+# diffs: a port is reviewed in its script. A new output needs a line here.
+crates/opal-test/runtime/jest-*.cjs                    linguist-generated
+crates/opal-test/runtime/chalk.cjs                     linguist-generated
+crates/opal-test/runtime/chalk-util.cjs                linguist-generated
+crates/opal-test/runtime/ansi-styles.cjs               linguist-generated
+crates/opal-test/runtime/supports-color.cjs            linguist-generated
+crates/opal-test/runtime/has-flag.cjs                  linguist-generated
+crates/opal-test/runtime/color-convert.cjs             linguist-generated
+crates/opal-test/runtime/color-convert-conversions.cjs linguist-generated
+crates/opal-test/runtime/color-convert-route.cjs       linguist-generated
+crates/opal-test/runtime/color-name.cjs                linguist-generated
+crates/opal-test/runtime/vitest-display.cjs            linguist-generated
+
 # --- Repo-internal planning docs: keep out of source archives ---
 base/**          export-ignore
 .gitattributes   export-ignore
