@@ -161,6 +161,12 @@ fn matches_node() {
 
 /// test262's `test/language` at the pinned commit: $OPAL_TEST262 when set,
 /// otherwise a sparse clone under target/, made on first use.
+///
+/// A clone that is already there is not taken to be whole. CI restores
+/// target/ from a cache, and the cache's cleanup had left this clone its
+/// `.git` and none of its files, so the test found nothing to strip. An
+/// existing clone is asked to put back whatever it is missing, and one that
+/// can't, or still has no files, is removed and cloned again.
 fn test262_language() -> PathBuf {
     if let Some(checkout) = std::env::var_os("OPAL_TEST262") {
         return PathBuf::from(checkout).join("test/language");
@@ -168,17 +174,23 @@ fn test262_language() -> PathBuf {
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/test262-language")
         .join(TEST262_COMMIT);
-    if !checkout.join(".git").exists() {
+    let language = checkout.join("test/language");
+    let path = checkout.to_str().unwrap();
+    let git = |arguments: &[&str]| {
+        Command::new("git")
+            .args(arguments)
+            .status()
+            .expect("run git")
+            .success()
+    };
+    let check_out = || git(&["-C", path, "checkout", "--quiet", "--force", TEST262_COMMIT]);
+    let has_files =
+        || std::fs::read_dir(&language).is_ok_and(|mut entries| entries.next().is_some());
+
+    if !(checkout.join(".git").exists() && check_out() && has_files()) {
+        let _ = std::fs::remove_dir_all(&checkout);
         std::fs::create_dir_all(checkout.parent().unwrap()).unwrap();
-        let git = |arguments: &[&str]| {
-            let status = Command::new("git")
-                .args(arguments)
-                .status()
-                .expect("run git");
-            assert!(status.success(), "git {arguments:?}");
-        };
-        let path = checkout.to_str().unwrap();
-        git(&[
+        let cloned = git(&[
             "clone",
             "--quiet",
             "--filter=blob:none",
@@ -186,11 +198,11 @@ fn test262_language() -> PathBuf {
             "--sparse",
             TEST262_URL,
             path,
-        ]);
-        git(&["-C", path, "sparse-checkout", "set", "test/language"]);
-        git(&["-C", path, "checkout", "--quiet", TEST262_COMMIT]);
+        ]) && git(&["-C", path, "sparse-checkout", "set", "test/language"])
+            && check_out();
+        assert!(cloned, "could not clone test262 into {path}");
     }
-    checkout.join("test/language")
+    language
 }
 
 #[test]
@@ -315,6 +327,14 @@ fn test262_matches_node() {
     assert_eq!(
         record["node"], node_version,
         "the record was made against another node; the comparison is to that release's stripper"
+    );
+    // Before the lists are compared: with files missing, every difference
+    // among them would read as one that had gone away.
+    assert_eq!(
+        record["files"].as_u64(),
+        Some(inputs.len() as u64),
+        "{} does not hold the files the record was made from; remove it and run again",
+        root.display()
     );
     let by_file = |differ: &Value| -> BTreeMap<String, String> {
         let mut out = BTreeMap::new();
