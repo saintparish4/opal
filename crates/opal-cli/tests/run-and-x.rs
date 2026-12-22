@@ -74,6 +74,83 @@ fn x_installs_a_package_once_and_runs_its_command_with_the_arguments_unchanged()
     assert!(!text(&second.stderr).contains("installing"));
 }
 
+/// Every option `opal x` has itself, right after the package, where npx and
+/// bunx hand it to the command. opal kept these: `opal x create-app --yes`
+/// ran `create-app` with nothing, and `--help` printed opal's own.
+#[test]
+fn x_passes_its_own_options_on_when_they_come_after_the_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut registry = FixtureRegistry::new(dir.path().join("registry"));
+    registry.publish(echoing("greeter", "1.0.0", "greet"));
+    let cache = dir.path().join("cache");
+
+    for passed in [
+        &["--yes", "app"][..],
+        &["-y"],
+        &["--help"],
+        &["-h"],
+        &["--version"],
+        &["--offline"],
+        &["--registry", "https://example.invalid"],
+        &["--cache-dir", "elsewhere"],
+        &["--registry=https://example.invalid"],
+        &["app", "--yes", "--help"],
+        &["--unknown", "-x"],
+        &["a", "--", "--yes"],
+    ] {
+        let output = x(
+            dir.path(),
+            &cache,
+            &registry,
+            &[&["greeter"], passed].concat(),
+        );
+        let expected: String = passed.iter().map(|arg| format!("[{arg}]\n")).collect();
+        assert_eq!(
+            text(&output.stdout),
+            format!("greet 1.0.0\n{expected}"),
+            "{passed:?}: {}",
+            text(&output.stderr)
+        );
+    }
+    assert!(!dir.path().join("elsewhere").exists());
+}
+
+#[test]
+fn x_keeps_its_own_options_when_they_come_before_the_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut registry = FixtureRegistry::new(dir.path().join("registry"));
+    registry.publish(echoing("greeter", "1.0.0", "greet"));
+    let cache = dir.path().join("cache");
+
+    for before in [&["--yes"][..], &["-y", "--offline"], &["--"]] {
+        let output = x(
+            dir.path(),
+            &cache,
+            &registry,
+            &[before, &["greeter", "--yes"]].concat(),
+        );
+        assert_eq!(
+            text(&output.stdout),
+            "greet 1.0.0\n[--yes]\n",
+            "{before:?}: {}",
+            text(&output.stderr)
+        );
+    }
+
+    let help = x(dir.path(), &cache, &registry, &["--help"]);
+    assert!(text(&help.stdout).contains("Usage: opal x"));
+    let nothing = x(dir.path(), &cache, &registry, &[]);
+    assert!(!nothing.status.success());
+    let misspelled = x(dir.path(), &cache, &registry, &["--yess", "greeter"]);
+    assert!(!misspelled.status.success());
+    assert_eq!(text(&misspelled.stdout), "");
+    assert!(
+        text(&misspelled.stderr).contains("--yess"),
+        "{}",
+        text(&misspelled.stderr)
+    );
+}
+
 #[test]
 fn x_takes_a_version_and_installs_each_spec_on_its_own() {
     let dir = tempfile::tempdir().unwrap();

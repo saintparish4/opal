@@ -54,12 +54,30 @@ pub struct XArgs {
     /// before the package: `opal x --yes cowsay`.
     #[arg(short = 'y', long)]
     yes: bool,
-    /// The command or package to run: `tsc`, `cowsay`, `cowsay@1.6.0`,
-    /// `@scope/tool@^2`.
-    package: String,
-    /// Arguments for the command, passed to it unchanged.
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-    args: Vec<String>,
+    /// The command or package to run (`tsc`, `cowsay`, `cowsay@1.6.0`,
+    /// `@scope/tool@^2`), then its arguments. Everything after the name is
+    /// passed to the command unchanged, flags included: options for opal
+    /// itself go before the name.
+    // One list, not a name and a list: clap reads options up to the first
+    // value of a trailing list, so with the name as a value of its own, a
+    // flag right after it was still opal's (`opal x create-app --yes`).
+    #[arg(
+        trailing_var_arg = true,
+        allow_hyphen_values = true,
+        required = true,
+        value_name = "PACKAGE [ARGS]"
+    )]
+    command: Vec<String>,
+}
+
+impl XArgs {
+    fn package(&self) -> &str {
+        &self.command[0]
+    }
+
+    fn args(&self) -> &[String] {
+        &self.command[1..]
+    }
 }
 
 pub fn run_command(args: RunArgs) -> Result<ExitCode, Failure> {
@@ -125,9 +143,17 @@ fn list(package: &Package) {
 }
 
 pub fn x_command(args: XArgs) -> Result<ExitCode, Failure> {
+    // The list takes anything, so a misspelled option for opal lands here.
+    if args.package().starts_with('-') {
+        return Err(format!(
+            "unexpected option {} before the package; see `opal x --help`",
+            args.package()
+        )
+        .into());
+    }
     let cwd = std::env::current_dir()?;
     let here = Package::read(&cwd)?;
-    let (name, version) = bins::split_spec(&args.package);
+    let (name, version) = bins::split_spec(args.package());
     let paint = Paint::for_stderr();
 
     // A bare command is looked for where it already is before anything is
@@ -143,7 +169,7 @@ pub fn x_command(args: XArgs) -> Result<ExitCode, Failure> {
     trace::checkpoint("command found");
 
     let mut script = format!("'{}'", name.replace('\'', "'\\''"));
-    for arg in &args.args {
+    for arg in args.args() {
         script.push(' ');
         script.push_str(&scripts::sh_quote(arg));
     }
@@ -152,7 +178,7 @@ pub fn x_command(args: XArgs) -> Result<ExitCode, Failure> {
     trace::checkpoint("exec");
     trace::finish();
     let error = Command::new(&program)
-        .args(&args.args)
+        .args(args.args())
         .env_clear()
         .envs(env)
         .exec();
@@ -189,27 +215,29 @@ fn installed(args: &XArgs, paint: Paint) -> Result<(PathBuf, Vec<PathBuf>), Fail
         prefer_offline: false,
     };
     let (cache, store, projects, registry) = install_tools(&project)?;
-    let key = blake3::hash(args.package.as_bytes()).to_hex();
+    let key = blake3::hash(args.package().as_bytes()).to_hex();
     let dir = cache.path().join("x").join(&key[..16]);
-    let (name, _) = bins::split_spec(&args.package);
+    let (name, _) = bins::split_spec(args.package());
     let done = dir.join(".opal-x-installed");
     if !done.exists() {
         let interactive = io::stdin().is_terminal();
         if !may_install(
-            &args.package,
+            args.package(),
             registry.base(),
             args.yes,
             interactive,
             &mut io::stdin().lock(),
             &mut io::stderr(),
         )? {
-            return Err(format!("{} was not installed, and nothing was run", args.package).into());
+            return Err(
+                format!("{} was not installed, and nothing was run", args.package()).into(),
+            );
         }
         std::fs::create_dir_all(&dir)?;
         std::fs::write(dir.join("package.json"), "{ \"private\": true }\n")?;
-        eprintln!("{}", paint.dim(format!("installing {}", args.package)));
+        eprintln!("{}", paint.dim(format!("installing {}", args.package())));
         let change = Change::Add {
-            requests: vec![AddRequest::parse(&args.package)?],
+            requests: vec![AddRequest::parse(args.package())?],
             group: None,
             exact: false,
         };
