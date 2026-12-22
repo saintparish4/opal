@@ -136,7 +136,9 @@ Tool versions: opal 0.4.0, Node 24.19.0, npm 12.0.2. The machine is the laptop: 
 
 ## `sideEffects`: which packages say it, and whether it held
 
-SEMANTICS.md rule 15 takes a package at its word when its `package.json` says `"sideEffects": false`: any of its top-level statements nothing reads may be left out, pure or not. That is the one place a bundle may diverge from the program, so this survey checks the word against the packages the seven scaffolds install.
+SEMANTICS.md rule 15 takes a package at its word when its `package.json` says `"sideEffects": false`: a module of it that nothing uses is left out, effects and all. That is the one place a bundle may diverge from the program, so this survey checks the word against the packages the seven scaffolds install.
+
+It imports each package for its effects alone, so it checks modules nothing uses and no others. Until 0.5.0 the bundler also applied the word to modules that were used, and left out the statements that set up their exports (`Observer.register = init` in gsap), which this probe could not see. The fixture `side-effects-used` covers those.
 
 [`crates/opal-bundler/examples/side-effects-survey.rs`](../crates/opal-bundler/examples/side-effects-survey.rs) walks each scaffold's `node_modules` after `opal install` (run 2026-10-24, the same tree as the table above):
 

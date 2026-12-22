@@ -1,0 +1,3 @@
+{
+  "why": "Rule 15: sideEffects lets a module nothing uses go. One that is used keeps the statements that set up what it exports, whether it declares the binding or passes it on. gsap's Observer.register and three's Object3D.DEFAULT_UP are set this way, by packages whose claim is true."
+}

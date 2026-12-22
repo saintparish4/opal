@@ -10,6 +10,11 @@
 //! "Nothing reads" is decided over the whole bundle: a binding is live if an
 //! effectful statement reads it, a live declaration reads it, another module
 //! imports it, a namespace object exposes it, or the entry exports it.
+//!
+//! A package's `sideEffects` claim is about whole modules: one nothing uses
+//! may go, effects and all. It says nothing of a module that is used, whose
+//! effectful statements are how it sets up what it exports
+//! (`Observer.register = init`), so those stay as any other module's do.
 
 use std::collections::{HashMap, HashSet};
 
@@ -232,15 +237,31 @@ pub enum Live {
     Default(usize),
 }
 
-/// Which statements of which modules the bundle leaves out. `roots` are the
-/// bindings something outside the shaken statements needs (a namespace, the
+/// What reading a binding needs: the declaration it stands for, when that is
+/// an ES module's own, and every claimed module it is read through.
+#[derive(Clone, Debug, Default)]
+pub struct Use {
+    pub live: Option<Live>,
+    /// The claimed modules between the reader and the declaration, that one
+    /// included: each re-exports the binding, and can set it up first.
+    pub through: Vec<usize>,
+}
+
+/// Which statements of which modules the bundle leaves out. `claimed` are
+/// the modules whose package says they have no side effects. `roots` are
+/// what something outside the shaken statements reads (a namespace, the
 /// entry's exports, an unshaken module's imports); `import_target` says what
 /// an import binding of a module stands for, so a live statement that reads
 /// one makes the other module's declaration live too.
+///
+/// An effectful statement is live from the start, except in a claimed
+/// module, where it is live once anything reads a binding the module
+/// declares or passes on.
 pub fn removable(
     statements: &HashMap<usize, Vec<TopStatement>>,
-    roots: &[Live],
-    import_target: &dyn Fn(usize, SymbolId) -> Option<Live>,
+    claimed: &HashSet<usize>,
+    roots: &[Use],
+    import_target: &dyn Fn(usize, SymbolId) -> Option<Use>,
 ) -> HashMap<usize, HashSet<usize>> {
     let mut declared_by: HashMap<Live, Vec<(usize, usize)>> = HashMap::new();
     for (module, list) in statements {
@@ -261,28 +282,50 @@ pub fn removable(
     }
     let mut live: HashSet<(usize, usize)> = HashSet::new();
     let mut work: Vec<(usize, usize)> = Vec::new();
-    let mark =
-        |binding: Live, live: &mut HashSet<(usize, usize)>, work: &mut Vec<(usize, usize)>| {
-            for declaring in declared_by.get(&binding).into_iter().flatten() {
-                if live.insert(*declaring) {
-                    work.push(*declaring);
+    let mut used: HashSet<usize> = HashSet::new();
+    let mut enter =
+        |module: usize, live: &mut HashSet<(usize, usize)>, work: &mut Vec<(usize, usize)>| {
+            if !used.insert(module) {
+                return;
+            }
+            for (index, statement) in statements.get(&module).into_iter().flatten().enumerate() {
+                if !statement.linkage && !statement.pure && live.insert((module, index)) {
+                    work.push((module, index));
                 }
             }
         };
-    for (module, list) in statements {
-        for (index, statement) in list.iter().enumerate() {
-            if !statement.linkage && !statement.pure && live.insert((*module, index)) {
-                work.push((*module, index));
+    let mark = |read: &Use, live: &mut HashSet<(usize, usize)>, work: &mut Vec<(usize, usize)>| {
+        for declaring in read
+            .live
+            .and_then(|binding| declared_by.get(&binding))
+            .into_iter()
+            .flatten()
+        {
+            if live.insert(*declaring) {
+                work.push(*declaring);
             }
         }
+    };
+    for module in statements.keys().filter(|m| !claimed.contains(m)) {
+        enter(*module, &mut live, &mut work);
     }
     for root in roots {
-        mark(*root, &mut live, &mut work);
+        mark(root, &mut live, &mut work);
+        for module in &root.through {
+            enter(*module, &mut live, &mut work);
+        }
     }
     while let Some((module, index)) = work.pop() {
+        enter(module, &mut live, &mut work);
         for symbol in &statements[&module][index].reads {
-            let binding = import_target(module, *symbol).unwrap_or(Live::Local(module, *symbol));
-            mark(binding, &mut live, &mut work);
+            let read = import_target(module, *symbol).unwrap_or_else(|| Use {
+                live: Some(Live::Local(module, *symbol)),
+                through: Vec::new(),
+            });
+            mark(&read, &mut live, &mut work);
+            for module in &read.through {
+                enter(*module, &mut live, &mut work);
+            }
         }
     }
     let mut out: HashMap<usize, HashSet<usize>> = HashMap::new();

@@ -484,11 +484,22 @@ side-effect free, since it can throw in the TDZ.
 
 A module whose nearest `package.json` declares `"sideEffects": false`, or
 an array of globs its path (relative to the package) matches none of, is
-taken at its word: any of its top-level statements nothing reads may go,
-pure or not. A glob with no `/` matches at any depth, as webpack reads
-the field. That is the package author's statement, not something the
-bundler checked, and it is the one place a bundle may diverge from the
-program: when the statement is false. The entry is never shaken this way.
+taken at its word: when nothing uses the module, all of its top-level
+statements go, pure or not. A glob with no `/` matches at any depth, as
+webpack reads the field. That is the package author's statement, not
+something the bundler checked, and it is the one place a bundle may
+diverge from the program: when the statement is false. The entry is never
+shaken this way.
+
+The statement is about whole modules. It does not say that a module which
+is used has nothing to run: `Observer.register = init` is how gsap's
+`Observer` gets its method, and gsap's claim is true. So a module that is
+used is shaken as if its package had said nothing. It is used when a live
+statement, a namespace object, or the entry's exports read a binding it
+declares, or one it passes on (`export { y }` of an import, `export { y }
+from`, `export *`), since a module can set up what it passes on. esbuild,
+Rollup, and Rolldown each leave out some of that last kind; the bundler
+keeps them all, because Node runs them.
 
 Which packages in the compatibility matrix make that statement, and
 whether it held, is recorded in `compat/COMPATIBILITY.md`: each package

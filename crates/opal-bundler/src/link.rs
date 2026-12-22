@@ -329,13 +329,18 @@ pub fn link(
     let runtime_imports = linker.runtime_imports;
     let namespaces = linker.namespaces(&imports, &entry_exports, runtime_imports)?;
 
+    let claimed: HashSet<usize> = (0..modules.len())
+        .filter(|m| modules[*m].side_effect_free && *m != entry && linker.roles[*m] == Role::Eager)
+        .collect();
+    let paths = linker.claimed_paths(&claimed, &namespaces, &entry_exports, entry);
     let removed = shake(
         modules,
         &linker.roles,
         &imports,
         &namespaces,
         &entry_exports,
-        entry,
+        &claimed,
+        &paths,
     );
     let trusted: BTreeMap<usize, usize> = removed
         .iter()
@@ -375,6 +380,17 @@ pub fn link(
     })
 }
 
+/// The claimed modules (rule 15) each name is read through.
+#[derive(Default)]
+struct ClaimedPaths {
+    /// Per module, per import, in the order of its `imports`. Empty when
+    /// nothing is claimed.
+    imports: Vec<Vec<Vec<usize>>>,
+    /// For the names of every namespace and of the entry, together: all of
+    /// them are read.
+    roots: Vec<usize>,
+}
+
 /// Rule 15 over the eager modules.
 fn shake(
     modules: &[LinkModule<'_>],
@@ -382,52 +398,54 @@ fn shake(
     imports: &[Vec<Binding>],
     namespaces: &BTreeMap<usize, Vec<(String, Binding)>>,
     entry_exports: &[(String, Binding)],
-    entry: usize,
+    claimed: &HashSet<usize>,
+    paths: &ClaimedPaths,
 ) -> HashMap<usize, HashSet<usize>> {
-    use crate::shake::{Live, removable};
+    use crate::shake::{Live, Use, removable};
     let live = |binding: &Binding| match binding {
         Binding::Local { module, symbol } => Some(Live::Local(*module, *symbol)),
         Binding::Default { module } => Some(Live::Default(*module)),
         _ => None,
     };
+    let import_use = |module: usize, position: usize| Use {
+        live: live(&imports[module][position]),
+        through: paths
+            .imports
+            .get(module)
+            .map_or_else(Vec::new, |paths| paths[position].clone()),
+    };
     let mut statements = HashMap::new();
-    let mut roots = Vec::new();
+    let mut roots = vec![Use {
+        live: None,
+        through: paths.roots.clone(),
+    }];
     for (module, role) in roles.iter().enumerate() {
         match role {
             Role::Eager => {
-                let mut list = modules[module].info.esm.statements.clone();
-                // The package's word that evaluating the module has no
-                // effect: every statement may go when nothing reads it.
-                if modules[module].side_effect_free && module != entry {
-                    for statement in &mut list {
-                        statement.pure = true;
-                    }
-                }
-                statements.insert(module, list);
+                statements.insert(module, modules[module].info.esm.statements.clone());
             }
             // A lazy module is not shaken, so everything it imports is read.
-            Role::Lazy => roots.extend(imports[module].iter().filter_map(live)),
+            Role::Lazy => {
+                roots.extend((0..imports[module].len()).map(|import| import_use(module, import)));
+            }
             _ => {}
         }
     }
-    for exports in namespaces.values() {
-        roots.extend(exports.iter().filter_map(|(_, binding)| live(binding)));
-    }
-    roots.extend(
-        entry_exports
-            .iter()
-            .filter_map(|(_, binding)| live(binding)),
-    );
-    let import_target = |module: usize, symbol: SymbolId| -> Option<Live> {
+    let exposed = namespaces.values().flatten().chain(entry_exports);
+    roots.extend(exposed.map(|(_, binding)| Use {
+        live: live(binding),
+        through: Vec::new(),
+    }));
+    let import_target = |module: usize, symbol: SymbolId| -> Option<Use> {
         let position = modules[module]
             .info
             .esm
             .imports
             .iter()
             .position(|i| i.local == symbol)?;
-        live(&imports[module][position])
+        Some(import_use(module, position))
     };
-    removable(&statements, &roots, &import_target)
+    removable(&statements, claimed, &roots, &import_target)
 }
 
 struct Linker<'l, 's> {
@@ -1191,6 +1209,104 @@ impl Linker<'_, '_> {
             all[module] = bindings;
         }
         Ok(all)
+    }
+
+    /// The claimed modules (rule 15) between each reader of a name and its
+    /// declaration. Reading `y` from a module that only passes it on still
+    /// uses that module, which may have set `y` up: `y.x = 1; export { y }`.
+    fn claimed_paths(
+        &mut self,
+        claimed: &HashSet<usize>,
+        namespaces: &BTreeMap<usize, Vec<(String, Binding)>>,
+        entry_exports: &[(String, Binding)],
+        entry: usize,
+    ) -> ClaimedPaths {
+        if claimed.is_empty() {
+            return ClaimedPaths::default();
+        }
+        let modules = self.modules;
+        let mut paths = ClaimedPaths::default();
+        for module in 0..modules.len() {
+            let mut list = Vec::new();
+            if matches!(self.roles[module], Role::Eager | Role::Lazy) {
+                for import in &modules[module].info.esm.imports {
+                    list.push(
+                        match (&self.targets[module][import.request], &import.name) {
+                            (Target::Module(target), ImportName::Name(name)) => {
+                                let target = *target;
+                                self.claimed_path(claimed, target, name)
+                            }
+                            // A namespace is a root, below; an external is no module.
+                            _ => Vec::new(),
+                        },
+                    );
+                }
+            }
+            paths.imports.push(list);
+        }
+        let mut roots = HashSet::new();
+        for (module, exports) in namespaces {
+            roots.extend(claimed.get(module));
+            for (name, _) in exports {
+                roots.extend(self.claimed_path(claimed, *module, name));
+            }
+        }
+        for (name, _) in entry_exports {
+            roots.extend(self.claimed_path(claimed, entry, name));
+        }
+        paths.roots = roots.into_iter().collect();
+        paths
+    }
+
+    /// The claimed modules ResolveExport goes through for a name that
+    /// resolves, from `module` to the one that declares it.
+    fn claimed_path(&mut self, claimed: &HashSet<usize>, module: usize, name: &str) -> Vec<usize> {
+        let modules = self.modules;
+        let mut path = Vec::new();
+        let mut seen = HashSet::new();
+        let mut at = (module, name.to_string());
+        while seen.insert(at.clone()) {
+            let (module, name) = &at;
+            let module = *module;
+            if claimed.contains(&module) {
+                path.push(module);
+            }
+            if modules[module].info.format != Format::Esm {
+                break;
+            }
+            let esm = &modules[module].info.esm;
+            let next = match esm.exports.iter().find(|e| e.name == *name) {
+                Some(export) => match &export.target {
+                    ExportTarget::Local(symbol) => esm
+                        .imports
+                        .iter()
+                        .find(|import| import.local == *symbol)
+                        .map(|import| (import.request, &import.name)),
+                    ExportTarget::Default => None,
+                    ExportTarget::Indirect { request, name } => Some((*request, name)),
+                }
+                .and_then(|(request, name)| {
+                    match (&self.targets[module][request], name) {
+                        (Target::Module(target), ImportName::Name(name)) => {
+                            Some((*target, name.clone()))
+                        }
+                        _ => None,
+                    }
+                }),
+                None => esm.stars.iter().find_map(|(request, _)| {
+                    let Target::Module(target) = self.targets[module][*request] else {
+                        return None;
+                    };
+                    let found = self.resolve_export(target, name, &mut Vec::new());
+                    matches!(found, Resolution::Found(..)).then(|| (target, name.clone()))
+                }),
+            };
+            match next {
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        path
     }
 
     /// InitializeEnvironment checks every indirect export resolves, whether
