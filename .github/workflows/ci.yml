@@ -68,7 +68,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macOS on an Intel runner, where the tests above run on arm64.
+        # GitHub has been short of arm64 macOS runners since November 2026
+        # (actions/runner-images#15291): a job waits fifteen minutes for
+        # one and is cancelled unstarted, which fails the required check
+        # with nothing wrong. What clippy adds here is the code behind
+        # `cfg(target_os = "macos")`, which is the same on either
+        # architecture; the test job still compiles the arm64-only code.
+        os: [ubuntu-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -382,7 +389,10 @@ jobs:
     name: Bundle checksums (${{ matrix.os }})
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # An Intel macOS runner, for the reason the lint job gives. The rule
+        # is about the operating system and the path, and holds as well
+        # between Linux and macOS on one architecture as on two.
+        os: [ubuntu-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -421,7 +431,7 @@ jobs:
       - name: Compare
         run: |
           cat bundle-checksums-ubuntu-latest/bundle-checksums.txt
-          diff bundle-checksums-ubuntu-latest/bundle-checksums.txt bundle-checksums-macos-latest/bundle-checksums.txt
+          diff bundle-checksums-ubuntu-latest/bundle-checksums.txt bundle-checksums-macos-15-intel/bundle-checksums.txt
 
   # `deny.toml`: licenses a static MIT binary can carry, crates.io as the only
   # source, and the crates the design rules out. Advisories are left to
