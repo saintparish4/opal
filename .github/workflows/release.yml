@@ -144,8 +144,9 @@ jobs:
           # change builder because a label moved (macos-latest became macOS
           # 26). The pin does not get a runner sooner. On 2026-12-22 GitHub
           # was short of arm64 macOS runners of both images, and a build
-          # waiting for one is cancelled after fifteen minutes: rerun the
-          # run's failed jobs, which keeps the builds that finished.
+          # waiting for one is cancelled after fifteen minutes.
+          # rerun-unstarted.yml then reruns it, which keeps the builds that
+          # finished.
           - asset: macos-arm64
             os: macos-15
             target: aarch64-apple-darwin

@@ -1,0 +1,91 @@
+name: Rerun unstarted jobs
+
+# GitHub has been short of arm64 macOS runners since November 2026
+# (actions/runner-images#15291), and expects to be until early 2027. A job
+# that gets none within fifteen minutes is cancelled without a step run,
+# which leaves CI red, or a release unpublished, with nothing wrong. This
+# reruns those jobs, and only those: a run in which anything else failed is
+# left as it is, to be read. Delete it when macOS runners start on time.
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+# `workflow_run` runs this file from master with a token that can write,
+# whatever branch the finished run was for. So nothing here checks out or
+# executes that run's code, and its values reach the script as environment
+# variables, never as text pasted into it.
+permissions: {}
+
+jobs:
+  rerun:
+    name: Rerun if only runners were missing
+    if: >-
+      ${{ github.event.workflow_run.conclusion == 'failure'
+          && github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # Rerunning a run's jobs. It can't change code or releases.
+      actions: write
+      # The annotation that says why a job never started.
+      checks: read
+    steps:
+      - name: Rerun
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          # At a quarter of an hour each, about two hours.
+          MAX_ATTEMPTS: "8"
+        run: |
+          set -euo pipefail
+          leave() {
+            echo "$WORKFLOW run $RUN_ID, attempt $ATTEMPT: not rerun, $1" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+
+          unstarted=0
+          while IFS=$'\t' read -r id conclusion steps name; do
+            case "$conclusion" in
+              success | skipped | neutral) continue ;;
+            esac
+            # Fails because another job did, so it says nothing of its own.
+            if [ "$name" = "CI succeeded" ]; then
+              continue
+            fi
+            # A job a person cancelled looks the same but for the reason.
+            if [ "$conclusion" = cancelled ] && [ "$steps" = 0 ] \
+              && gh api "repos/$GH_REPO/check-runs/$id/annotations" --jq '.[].message' \
+                | grep -q 'was not acquired by Runner'; then
+              unstarted=$((unstarted + 1))
+              continue
+            fi
+            leave "'$name' ended as $conclusion"
+          done < <(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | [.id, .conclusion, (.steps | length), .name] | @tsv')
+
+          if [ "$unstarted" = 0 ]; then
+            leave "no job was waiting for a runner"
+          fi
+          if [ "$ATTEMPT" -ge "$MAX_ATTEMPTS" ]; then
+            leave "that was the last of $MAX_ATTEMPTS attempts; \`gh run rerun $RUN_ID --failed\` tries again"
+          fi
+          # CI for a commit that has since been followed by another isn't
+          # worth a scarce runner. A release always is.
+          if [ "$WORKFLOW" = CI ]; then
+            newest="$(gh api --method GET "repos/$GH_REPO/actions/workflows/$WORKFLOW_ID/runs" \
+              -f branch="$BRANCH" -f event="$EVENT" -f per_page=1 --jq '.workflow_runs[0].id')"
+            if [ "$newest" != "$RUN_ID" ]; then
+              leave "a newer commit on the branch has a run"
+            fi
+          fi
+
+          gh run rerun "$RUN_ID" --failed
+          echo "$WORKFLOW run $RUN_ID, attempt $ATTEMPT: rerunning $unstarted job(s) that got no runner" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
