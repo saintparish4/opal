@@ -139,11 +139,13 @@ jobs:
           - asset: macos-x64
             os: macos-15-intel
             target: x86_64-apple-darwin
-          # Pinned to the image the x64 build uses, never macos-latest, for
+          # Pinned to the release the x64 build uses, never macos-latest, for
           # the reason the Linux targets pin theirs: a release shouldn't
-          # change builder because a label moved. macos-latest is macOS 26
-          # now, and on 2026-12-22 GitHub had no arm64 runner of it to give:
-          # v0.5.0-rc.1's build was cancelled unstarted, more than once.
+          # change builder because a label moved (macos-latest became macOS
+          # 26). The pin does not get a runner sooner. On 2026-12-22 GitHub
+          # was short of arm64 macOS runners of both images, and a build
+          # waiting for one is cancelled after fifteen minutes: rerun the
+          # run's failed jobs, which keeps the builds that finished.
           - asset: macos-arm64
             os: macos-15
             target: aarch64-apple-darwin
