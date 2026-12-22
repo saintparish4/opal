@@ -82,6 +82,10 @@ cargo test -p opal-pm --test integration -- --ignored --nocapture npm_cross_chec
 # opal run against npm run on the same package.json, and opal x against npx; needs npm
 cargo test -p opal-cli --test integration -- --ignored npm_run_cross_check::
 
+# Node's own tests under opal run: fails if a file in compat/node-tests-baseline.json
+# stops passing; needs node 24.19.0 and a release build
+python3 compat/node-tests.py gate
+
 # the install benchmark: CI records its numbers but never fails on them
 cargo bench -p opal-pm --bench install-pipeline -- --rtt-ms 25 --scenario cold
 ```

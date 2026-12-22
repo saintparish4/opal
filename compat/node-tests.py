@@ -23,6 +23,16 @@ results, and the node control runs against an unedited copy.
   compat/node-tests.py run [--opal PATH] [--only GLOB ...] [--jobs N]
 
 writes compat/results/node-tests-<date>-<time>.json and compat/NODE-TESTS.md.
+
+  compat/node-tests.py gate [--opal PATH] [--jobs N] [--results FILE] [--rebase]
+
+is for CI: it fails when a file that passes in compat/node-tests-baseline.json
+no longer does. The baseline is a list of file names, so the count can only
+go up and a new failure can't hide behind a new pass. A file that fails in
+the parallel run is run once more alone before it counts, because Node's
+timing tests fail under load in node too; a file whose node control fails on
+this machine isn't judged. `--results` gates a record `run` wrote instead of
+running again, and `--rebase` rewrites the baseline from the run.
 """
 
 from __future__ import annotations
@@ -45,6 +55,7 @@ REPO = "https://github.com/nodejs/node.git"
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 CACHE = Path(os.environ.get("OPAL_NODE_TESTS_CACHE", Path.home() / ".cache" / "opal-node-tests"))
+BASELINE = HERE / "node-tests-baseline.json"
 TIMEOUT = 60
 
 # The areas the runtime implements, by the test-file names Node gives them.
@@ -212,18 +223,19 @@ def first_error(stderr: bytes) -> str:
     return ""
 
 
-def run(args) -> int:
+def measure(args, patterns: list[str], recheck: frozenset = frozenset()) -> dict | None:
+    """Runs the files matching `patterns` and returns the record, or None
+    when node isn't the pinned release. A file in `recheck` that doesn't
+    pass in the parallel run, its node control included, is run again once
+    the others are done, alone."""
     opal = Path(args.opal).resolve()
     version = subprocess.run(["node", "--version"], capture_output=True, text=True).stdout.strip()
     if version != PINNED_NODE:
         print(f"node-tests: node is {version}, the tests are {PINNED_NODE}'s", file=sys.stderr)
-        return 1
+        return None
     source = node_tests()
-    patterns = args.only or SELECTION
-    files = sorted(
-        name for name in os.listdir(source / "parallel")
-        if name.endswith(".js") and any(fnmatch.fnmatch(name, p) for p in patterns)
-    )
+    in_parallel = [name for name in os.listdir(source / "parallel") if name.endswith(".js")]
+    files = sorted(name for name in in_parallel if any(fnmatch.fnmatch(name, p) for p in patterns))
     with tempfile.TemporaryDirectory(prefix="opal-node-tests-") as scratch:
         work = Path(scratch)
         lay_out(source, work / "node" / "test", files)
@@ -247,16 +259,30 @@ def run(args) -> int:
                 results[name] = result
                 if args.verbose:
                     print(f"{result['status']:10} {name} {result.get('error', '')}")
+        for name in files:
+            if name in recheck and results[name]["status"] != "pass":
+                first = results[name]
+                _, again = one(name)
+                results[name] = {**again, "first_run": {k: first.get(k) for k in ("status", "code", "error")}}
+                if args.verbose:
+                    print(f"{again['status']:10} {name} (alone, after {first['status']} in the parallel run)")
 
     opal_version = subprocess.run([str(opal), "--version"], capture_output=True, text=True).stdout.strip()
-    record = {
+    return {
         "date": datetime.datetime.now().isoformat(timespec="seconds"),
         "node": PINNED_NODE,
         "opal": opal_version,
         "selection": patterns,
+        "parallel_files": len(in_parallel),
         "common_edits": edits,
         "results": results,
     }
+
+
+def run(args) -> int:
+    record = measure(args, args.only or SELECTION)
+    if record is None:
+        return 1
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     out = HERE / "results" / f"node-tests-{stamp}.json"
     out.parent.mkdir(exist_ok=True)
@@ -265,6 +291,80 @@ def run(args) -> int:
         (HERE / "NODE-TESTS.md").write_text(render(record))
     summary(record)
     print(f"results: {out}")
+    return 0
+
+
+def passing(record: dict) -> list[str]:
+    return sorted(name for name, result in record["results"].items() if result["status"] == "pass")
+
+
+def gate(args) -> int:
+    path = Path(args.baseline)
+    baseline = json.loads(path.read_text()) if path.exists() else None
+    if baseline is None and not args.rebase:
+        print(f"node-tests: no baseline at {path}; write one with gate --rebase", file=sys.stderr)
+        return 1
+    if args.results:
+        record = json.loads(Path(args.results).read_text())
+        if record["selection"] != SELECTION:
+            print(f"node-tests: {args.results} is a run of {record['selection']}, not the whole selection",
+                  file=sys.stderr)
+            return 1
+    else:
+        record = measure(args, SELECTION, frozenset(baseline["passing"]) if baseline else frozenset())
+        if record is None:
+            return 1
+    summary(record)
+    results = record["results"]
+    now = passing(record)
+
+    if args.rebase:
+        dropped = sorted(set(baseline["passing"]) - set(now)) if baseline else []
+        path.write_text(json.dumps({
+            "note": "The files of Node's test/parallel that pass under `opal run`, as compat/node-tests.py "
+                    "last recorded them. `node-tests.py gate` fails when one of them stops passing; "
+                    "`gate --rebase` rewrites the list from a run. A file leaves this list only in a "
+                    "commit that says why.",
+            "date": record["date"][:10],
+            "node": record["node"],
+            "opal": record["opal"],
+            "selected": len(results),
+            "parallel_files": record.get("parallel_files"),
+            "passing": now,
+        }, indent=1) + "\n")
+        print(f"rebased {path}: {len(now)} passing")
+        for name in dropped:
+            print(f"  no longer in the baseline: {name} ({results.get(name, {}).get('status', 'not run')})")
+        return 0
+
+    regressed, unjudged, alone = [], [], []
+    for name in baseline["passing"]:
+        result = results.get(name)
+        if result is None:
+            regressed.append((name, "not run: the selection no longer has it"))
+        elif result["status"] == "node-fails":
+            unjudged.append(name)
+        elif result["status"] != "pass":
+            regressed.append((name, f"{result['status']}: {result.get('error', '')}"))
+        elif "first_run" in result:
+            alone.append((name, result["first_run"]))
+    gained = sorted(set(now) - set(baseline["passing"]))
+    judged = len(baseline["passing"]) - len(unjudged)
+    print(f"baseline ({baseline['opal']}, {baseline['date']}): {len(baseline['passing'])} passing; "
+          f"{judged - len(regressed)} of the {judged} judged here still pass")
+    for name, first in alone:
+        print(f"  passed alone after {first['status']} in the parallel run: {name}")
+    for name in unjudged:
+        print(f"  not judged, its node control fails on this machine: {name}")
+    if gained:
+        print(f"  {len(gained)} files pass that the baseline doesn't list; gate --rebase records them:")
+        for name in gained:
+            print(f"    {name}")
+    if regressed:
+        print(f"\n{len(regressed)} files that passed in the baseline no longer pass:")
+        for name, why in regressed:
+            print(f"  {name}: {why}")
+        return 1
     return 0
 
 
@@ -325,6 +425,10 @@ def render(record: dict) -> str:
     lines.append(f"| **all** | **{total['pass']}** | **{total['fail']}** | **{total['timeout']}** | **{rate}** |")
     lines += ["", f"{total['node-fails']} more files fail under node on the machine that ran them, "
               "so they say nothing about Opal and aren't counted.", ""]
+    if record.get("parallel_files"):
+        lines += [f"`test/parallel` has {record['parallel_files']:,} files in all, so the {total['pass']} "
+                  f"passing here are {100 * total['pass'] / record['parallel_files']:.0f}% of it. The rest "
+                  "are for areas outside the selection, and none of them is run.", ""]
     lines += ["## By file", "", "| File | Opal | What failed |", "|---|---|---|"]
     for name in sorted(results):
         result = results[name]
@@ -345,8 +449,15 @@ def main() -> int:
     go.add_argument("--only", action="append", help="test-file glob; repeatable (no NODE-TESTS.md then)")
     go.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     go.add_argument("--verbose", "-v", action="store_true")
+    check = sub.add_parser("gate")
+    check.add_argument("--opal", default=str(ROOT / "target" / "release" / "opal"))
+    check.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
+    check.add_argument("--verbose", "-v", action="store_true")
+    check.add_argument("--baseline", default=str(BASELINE))
+    check.add_argument("--results", help="gate this record of `run` instead of running")
+    check.add_argument("--rebase", action="store_true", help="rewrite the baseline from the run")
     args = parser.parse_args()
-    return run(args)
+    return gate(args) if args.command == "gate" else run(args)
 
 
 if __name__ == "__main__":

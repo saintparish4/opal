@@ -1,6 +1,6 @@
 # Node's tests
 
-Node's own tests (`test/parallel` from Node v24.19.0), run unmodified by `opal run`, by [`node-tests.py`](./node-tests.py) on 2026-10-26 (opal 0.4.1). A file passes when opal exits 0 within 60 s, as Node's own runner requires. Every file first runs under node as a control; one that fails there is listed but not counted.
+Node's own tests (`test/parallel` from Node v24.19.0), run unmodified by `opal run`, by [`node-tests.py`](./node-tests.py) on 2026-12-21 (opal 0.5.0). A file passes when opal exits 0 within 60 s, as Node's own runner requires. Every file first runs under node as a control; one that fails there is listed but not counted.
 
 The files are those for the areas the runtime implements (the selection below). `test/common` runs as Node ships it except for what it needs as it loads that Opal doesn't have yet: globals it lists by bare name are read through `globalThis`, and its requires of modules Opal lacks go to a stand-in that gives it what it reads from them while loading and makes any other use an error naming the module. The edits, all of them:
 
@@ -64,6 +64,8 @@ The files are those for the areas the runtime implements (the selection below). 
 | **all** | **557** | **316** | **0** | **64%** |
 
 10 more files fail under node on the machine that ran them, so they say nothing about Opal and aren't counted.
+
+`test/parallel` has 3,970 files in all, so the 557 passing here are 14% of it. The rest are for areas outside the selection, and none of them is run.
 
 ## By file
 
@@ -493,7 +495,7 @@ The files are those for the areas the runtime implements (the selection below). 
 | `test-fs-writev-sync.js` | pass |  |
 | `test-fs-writev.js` | pass |  |
 | `test-module-builtin.js` | pass |  |
-| `test-module-cache.js` | **fail** | Error: Cannot find module '/tmp/opal-node-tests-3i_l9clk/opal/test/.tmp.test-module-cache.js/test-module-cache.json' |
+| `test-module-cache.js` | **fail** | Error: Cannot find module '/tmp/opal-node-tests-40gtcwhd/opal/test/.tmp.test-module-cache.js/test-module-cache.json' |
 | `test-module-children.js` | **fail** | Error: Opal does not implement the built-in module node:sys yet |
 | `test-module-circular-dependency-warning.js` | **fail** |  |
 | `test-module-circular-symlinks.js` | pass |  |
@@ -507,7 +509,7 @@ The files are those for the areas the runtime implements (the selection below). 
 | `test-module-main-extension-lookup.js` | **fail** | Error: Opal does not implement the built-in module node:child_process yet |
 | `test-module-main-fail.js` | **fail** | Error: Opal does not implement the built-in module node:child_process yet |
 | `test-module-main-preserve-symlinks-fail.js` | **fail** | Error: Opal does not implement the built-in module node:child_process yet |
-| `test-module-multi-extensions.js` | **fail** | Error: Cannot find module '/tmp/opal-node-tests-3i_l9clk/opal/test/.tmp.test-module-multi-extensions.js/test-extensions' |
+| `test-module-multi-extensions.js` | **fail** | Error: Cannot find module '/tmp/opal-node-tests-40gtcwhd/opal/test/.tmp.test-module-multi-extensions.js/test-extensions' |
 | `test-module-nodemodulepaths.js` | pass |  |
 | `test-module-parent-deprecation.js` | **fail** |  |
 | `test-module-parent-setter-deprecation.js` | **fail** |  |

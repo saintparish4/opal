@@ -271,6 +271,43 @@ jobs:
           cargo test --release -p opal-core --test integration -- --ignored --nocapture strip_cross_check::
           cargo test --release -p opal-core --test integration -- --ignored --nocapture node_resolution_cross_check::
 
+  # Node's own test/parallel files for the areas the runtime implements, run
+  # unmodified by `opal run`. compat/node-tests-baseline.json lists the files
+  # that pass, and this fails when one of them stops passing, so the count
+  # can't go down and a new failure can't hide behind a new pass. Each file
+  # runs under node first as a control: one that fails in node on this runner
+  # says nothing about opal and isn't judged. The tests are cloned from
+  # Node's repository at the pinned release's tag, and the script refuses
+  # any other node.
+  node-tests:
+    name: Node's own tests (no regression)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup show
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: V8's static library
+        uses: ./.github/actions/rusty-v8
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.19.0"
+      - name: Build
+        run: cargo build --release --locked -p opal-cli
+      - name: Gate
+        # An explicit `shell: bash` runs with pipefail, so tee can't hide the
+        # gate's exit code.
+        shell: bash
+        run: python3 compat/node-tests.py gate --opal target/release/opal | tee -a "$GITHUB_STEP_SUMMARY"
+
   # crates/opal-bundler/SEMANTICS.md: every fixture is run unbundled and
   # bundled under Node, and the two runs must be indistinguishable. Node is
   # the oracle, so the job pins the major version the contract names.
@@ -532,6 +569,7 @@ jobs:
       - npm-cross-check
       - npm-run-cross-check
       - node-cross-check
+      - node-tests
       - bundler-differential
       - bundler-test262
       - bundler-checksums
