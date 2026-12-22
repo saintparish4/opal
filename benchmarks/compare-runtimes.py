@@ -13,6 +13,10 @@
            on this machine) and `opal --version` (opal's own start with no
            runtime work). Ratios to bun and node are what the targets are
            stated in, because absolute times are a property of the machine.
+           `hello-ts` is the same program with a type annotation, in a `.ts`
+           file: each runtime's own way of running TypeScript, on top of
+           its startup. Runs are warm, so opal reads the stripped source
+           from its cache, as every run after a file's first does.
            `modules` is startup again, for a program that loads node's
            library the way a CLI tool's first lines do (fs, path, util,
            assert, events): what a runtime pays to make those modules.
@@ -75,6 +79,8 @@ PINNED = {"node": "v24.19.0", "bun": "1.4.2"}
 WORKLOADS = {
     # The program bun.com's startup table times.
     "hello": 'console.log("hello")\n',
+    # The same line through each runtime's TypeScript path.
+    "hello-ts": 'const greeting: string = "hello"\nconsole.log(greeting)\n',
     # Startup with node's library: a CLI tool's first lines.
     "modules": (
         "const fs = require('fs')\n"
@@ -125,10 +131,13 @@ WORKLOADS = {
     ),
 }
 STARTUP = "hello"
+# Written as `.ts`; every other workload is a `.js` file.
+TYPESCRIPT = {"hello-ts"}
 CONTROLS = ("floor", "opal-version")
 # hyperfine samples per command per round; the steady workloads run longer,
 # so fewer of them buy the same confidence.
-RUNS = {"hello": (5, 20), "modules": (5, 20), "fib": (1, 3), "json": (1, 3), "regex": (1, 3)}  # (warmup, runs)
+RUNS = {"hello": (5, 20), "hello-ts": (5, 20), "modules": (5, 20),
+        "fib": (1, 3), "json": (1, 3), "regex": (1, 3)}  # (warmup, runs)
 CENSUS_REPEATS = 3
 TIMEOUT = 120
 SHIM_BINARY = None
@@ -258,12 +267,16 @@ def fmt_mb(count):
     return "-" if count is None else f"{count / (1024 * 1024):.1f} MB"
 
 
+def script(name):
+    return f"{name}.ts" if name in TYPESCRIPT else f"{name}.js"
+
+
 def work_dir(path):
     work = Path(path)
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     for name, source in WORKLOADS.items():
-        (work / f"{name}.js").write_text(source)
+        (work / script(name)).write_text(source)
     return work
 
 
@@ -305,14 +318,14 @@ def bench(args, parser):
 
     expected = {}
     for name in WORKLOADS:
-        done = subprocess.run(["node", f"{name}.js"], cwd=work, capture_output=True, text=True)
+        done = subprocess.run(["node", script(name)], cwd=work, capture_output=True, text=True)
         expected[name] = done.stdout
     # A command that can't run a workload yet (opal before its engine lands)
     # is left out of that workload's table rather than failing the run.
     plan = {}
     skipped = {}
     for name in WORKLOADS:
-        cmds = runtime_cmds(f"{name}.js")
+        cmds = runtime_cmds(script(name))
         if name == STARTUP:
             cmds = {"floor": [floor], "opal-version": [opal, "--version"], **cmds}
         plan[name] = {}
@@ -367,7 +380,7 @@ def bench(args, parser):
                 usage.pop("stdout")
                 samples.append({"workload": name, "round": round_index + 1, "tool": tool,
                                 "times_ms": [t * 1000 for t in times], "ok": ok, **usage})
-                print(f"round {round_index + 1:2} {name:<6} {tool:<13} "
+                print(f"round {round_index + 1:2} {name:<8} {tool:<13} "
                       f"median {statistics.median(times) * 1000:8.2f} ms  "
                       f"{'ok' if ok else 'FAIL'}", flush=True)
 

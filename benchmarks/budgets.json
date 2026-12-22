@@ -1,0 +1,112 @@
+{
+ "note": "Opal's performance budgets as ratios of medians, and the ratios measured when this was recorded. Written by `benchmarks/budgets.py record` from the benchmark records named in `sources`; nothing fails on these yet.",
+ "sources": {
+  "runtimes": {
+   "file": "benchmarks/results/runtimes-20261221-223812.json",
+   "date": "2026-12-21T22:36:40",
+   "host": "Linux 6.18.58.1-microsoft-standard-WSL2, 8 threads",
+   "cpu": "AMD Ryzen 5 5625U with Radeon Graphics",
+   "versions": {
+    "node": "v24.19.0",
+    "bun": "1.4.2",
+    "opal": "0.5.0"
+   }
+  },
+  "installs": {
+   "file": "benchmarks/results/next-20261221-224921.json",
+   "date": "2026-12-21T22:38:29",
+   "host": "Linux 6.18.58.1-microsoft-standard-WSL2, 8 threads",
+   "cpu": null,
+   "versions": {
+    "opal": "0.5.0",
+    "npm": "12.0.2",
+    "bun": "1.4.2",
+    "node": "v24.19.0"
+   }
+  },
+  "tests": {
+   "file": "benchmarks/results/test-suites-hono-20261221-225227.json",
+   "date": "2026-12-21T22:52:27",
+   "host": "Linux 6.18.58.1-microsoft-standard-WSL2, 8 threads",
+   "cpu": "AMD Ryzen 5 5625U with Radeon Graphics",
+   "versions": {
+    "opal": "0.5.0",
+    "node": "v24.19.0",
+    "vitest": "vitest/5.0.1 linux-x64 node-v24.19.0"
+   }
+  }
+ },
+ "budgets": [
+  {
+   "id": "run-js-node",
+   "measure": "`opal run hello.js`",
+   "against": "node",
+   "budget": 0.5,
+   "opal_ms": 10.86,
+   "other_ms": 27.91,
+   "ratio": 0.389,
+   "met": true
+  },
+  {
+   "id": "run-js-bun",
+   "measure": "`opal run hello.js`",
+   "against": "bun",
+   "budget": 2.0,
+   "opal_ms": 10.86,
+   "other_ms": 4.93,
+   "ratio": 2.203,
+   "met": false
+  },
+  {
+   "id": "run-ts-node",
+   "measure": "`opal run hello.ts`",
+   "against": "node",
+   "budget": 0.5,
+   "opal_ms": 11.38,
+   "other_ms": 69.34,
+   "ratio": 0.164,
+   "met": true
+  },
+  {
+   "id": "install-warm-npm",
+   "measure": "`opal install --frozen-lockfile`, store full, no `node_modules`, Next.js starter",
+   "against": "`npm ci`",
+   "budget": 0.25,
+   "opal_ms": 1411.56,
+   "other_ms": 15247.99,
+   "ratio": 0.093,
+   "met": true
+  },
+  {
+   "id": "install-warm-bun",
+   "measure": "`opal install --frozen-lockfile`, store full, no `node_modules`, Next.js starter",
+   "against": "`bun install --frozen-lockfile`",
+   "budget": 1.5,
+   "opal_ms": 1411.56,
+   "other_ms": 1215.11,
+   "ratio": 1.162,
+   "met": true
+  },
+  {
+   "id": "install-cold-npm",
+   "measure": "`opal install --frozen-lockfile`, empty store, Next.js starter",
+   "against": "`npm ci`",
+   "budget": 0.6,
+   "opal_ms": 22789.9,
+   "other_ms": 20653.95,
+   "ratio": 1.103,
+   "met": false
+  },
+  {
+   "id": "test-hono-vitest",
+   "measure": "`opal test` on hono's suite",
+   "against": "vitest",
+   "budget": 1.0,
+   "opal_ms": null,
+   "other_ms": null,
+   "ratio": null,
+   "met": null,
+   "note": "not measured: opal test passes 3,500 of the 5,713 tests vitest passes, and reports no test at all in 24 of the 112 files"
+  }
+ ]
+}

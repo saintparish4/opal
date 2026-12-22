@@ -3,9 +3,13 @@
 
     python3 benchmarks/compare-pms.py <express|next> [--opal PATH] [--rounds cold=3,ci=3,warm=5,noop=5]
 
-Six scenarios, each a different question:
+Seven scenarios, each a different question:
   cold       no lockfile, no cache, no node_modules: a first install
   ci         lockfile only: a fresh CI runner
+  ci-frozen  the same state as ci, run with each tool's frozen-lockfile
+             command (`npm ci` and its equivalents). Off unless asked for
+             with --rounds ci-frozen=3: it downloads everything again, and
+             the published tables don't have it
   warm       lockfile + cache, node_modules deleted: a reinstall on your machine
   ci-cached  the same state as warm, run with each tool's frozen-lockfile
              command (`npm ci` and its equivalents): a CI runner that restored
@@ -111,12 +115,14 @@ PROJECTS = {
 SCENARIOS = {
     "cold": {"lockfile", "cache", "node_modules"},
     "ci": {"cache", "node_modules"},
+    "ci-frozen": {"cache", "node_modules"},
     "warm": {"node_modules"},
     "ci-cached": {"node_modules"},
     "noop": set(),
     "add": set(),
 }
-DEFAULT_ROUNDS = {"cold": 3, "ci": 3, "warm": 5, "ci-cached": 5, "noop": 5, "add": 3}
+DEFAULT_ROUNDS = {"cold": 3, "ci": 3, "ci-frozen": 0, "warm": 5, "ci-cached": 5, "noop": 5, "add": 3}
+FROZEN = {"ci-frozen", "ci-cached"}
 # One per `add` round, pinned so every tool resolves the same thing. None has
 # dependencies, so a round adds exactly one package.
 ADDED = [("mitt", "3.0.1"), ("dayjs", "1.11.13"), ("kleur", "4.1.5"),
@@ -430,7 +436,7 @@ def main():
                 if scenario == "add":
                     command = [*tool["add"], "@".join(ADDED[round_index])]
                 else:
-                    command = tool["frozen"] if scenario == "ci-cached" else tool["cmd"]
+                    command = tool["frozen"] if scenario in FROZEN else tool["cmd"]
                 wall, rss, code = timed(command, project_dir, env, log)
                 check = subprocess.run(["node", "-e", project["check"]], cwd=project_dir,
                                        capture_output=True).returncode == 0

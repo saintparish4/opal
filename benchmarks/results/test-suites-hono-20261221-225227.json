@@ -1,0 +1,91 @@
+{
+ "meta": {
+  "date": "2026-12-21T22:52:27",
+  "host": "Linux 6.18.58.1-microsoft-standard-WSL2, 8 threads",
+  "cpu": "AMD Ryzen 5 5625U with Radeon Graphics",
+  "versions": {
+   "opal": "0.5.0",
+   "node": "v24.19.0",
+   "vitest": "vitest/5.0.1 linux-x64 node-v24.19.0"
+  },
+  "opal_binary": {
+   "path": "/home/saint/setai/opal/target/release/opal",
+   "sha256": "3228bb1c35026310140141be8e5b9a300b1a70c8cb39c74200297eb2c304d735"
+  },
+  "suite": {
+   "name": "hono",
+   "url": "https://github.com/honojs/hono.git",
+   "commit": "f740898a125172f74040fcbd6d75f3f5d1ea624e",
+   "install": "pnpm install --frozen-lockfile"
+  },
+  "commands": {
+   "vitest": "node_modules/.bin/vitest run --project main --coverage.enabled=false",
+   "opal": "opal test --ci"
+  },
+  "counts": {
+   "vitest_files": 112,
+   "vitest_passed": 5713,
+   "vitest_failed": 8,
+   "opal_files": 152,
+   "opal_passed_of_those": 3500,
+   "opal_reports_no_test_in": 24
+  },
+  "files_with_no_test_under_opal": [
+   "src/client/utils.test.ts",
+   "src/helper/ssg/plugins.test.tsx",
+   "src/helper/ssg/ssg.test.tsx",
+   "src/helper/streaming/sse.test.tsx",
+   "src/jsx/components.test.tsx",
+   "src/jsx/dom/client.test.tsx",
+   "src/jsx/dom/components.test.tsx",
+   "src/jsx/dom/context.test.tsx",
+   "src/jsx/dom/css.test.tsx",
+   "src/jsx/dom/hooks/index.test.tsx",
+   "src/jsx/dom/index.test.tsx",
+   "src/jsx/dom/intrinsic-element/components.test.tsx",
+   "src/jsx/hooks/dom.test.tsx",
+   "src/jsx/index.test.tsx",
+   "src/jsx/signal/index.test.tsx",
+   "src/jsx/streaming.test.tsx",
+   "src/middleware/csrf/index.test.ts",
+   "src/middleware/jsx-renderer/index.test.tsx",
+   "src/middleware/serve-static/index.test.ts",
+   "src/middleware/timing/index.test.ts",
+   "src/request.test.ts",
+   "src/router/reg-exp-router/prepared-router.test.ts",
+   "src/utils/jwt/jwt.test.ts",
+   "src/utils/mime.test.ts"
+  ],
+  "unmeasured": {
+   "hono": "not measured: opal test passes 3,500 of the 5,713 tests vitest passes, and reports no test at all in 24 of the 112 files"
+  },
+  "rounds": 0,
+  "loadavg": [
+   3.1103515625,
+   3.4130859375,
+   3.69482421875
+  ]
+ },
+ "samples": [
+  {
+   "suite": "hono",
+   "tool": "vitest",
+   "round": 0,
+   "ok": false,
+   "times_ms": [
+    14425.819462998334
+   ],
+   "exit": 1
+  },
+  {
+   "suite": "hono",
+   "tool": "opal",
+   "round": 0,
+   "ok": false,
+   "times_ms": [
+    10326.261006001005
+   ],
+   "exit": 1
+  }
+ ]
+}

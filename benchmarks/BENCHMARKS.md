@@ -16,6 +16,8 @@ Opal against npm, pnpm, yarn, and bun, each installing the same `package.json`. 
 - [Bundling: esbuild's three.js benchmark](#bundling-esbuilds-threejs-benchmark)
 - [opal test](#opal-test)
   - [Results: 2026-10-25, `32da493`](#results-2026-10-25-32da493)
+- [Budgets](#budgets)
+  - [Baseline: 2026-12-21, opal 0.5.0](#baseline-2026-12-21-opal-050)
 
 ## Method
 
@@ -638,3 +640,52 @@ What these show:
 An earlier run the same day, at `e23f7eb`, before the per-file changes in `32da493`, measured opal test at 82 ms, 242 ms and 1.14 s ([raw](./results/test-runners-20261025-173046.json)).
 
 On the Nest 12 scaffold's suite, one test file loading 401 ES modules that opal transforms, `opal test` takes 690 ms and `vitest run` 877 ms (hyperfine, 5 runs each, same session, `e23f7eb`).
+
+## Budgets
+
+A budget is a ratio Opal is meant to stay under: its median time over another tool's median for the same work, on the same machine, in the same run. A ratio holds across hardware where a time doesn't, so each is stated once. [`budgets.py`](./budgets.py) lists them and [`budgets.json`](./budgets.json) is where Opal stood when they were last recorded.
+
+Nothing fails on these yet. They are the numbers each budget is held to once it becomes a CI check, and a budget that turns out wrong gets changed in `budgets.py`, in a commit that says why. Startup's syscalls and page faults are gated already, by [`runtime-budget.json`](./runtime-budget.json).
+
+`budgets.py` measures nothing. It divides medians from three benchmarks' raw samples:
+
+- **Running a file**: [`compare-runtimes.py bench`](./compare-runtimes.py), the `hello` and `hello-ts` workloads. `hello-ts` is the same one line with a type annotation, in a `.ts` file. Runs are warm, so Opal reads the stripped source from its cache, as it does on every run of a file after the first.
+- **Installing**: [`compare-pms.py next`](./compare-pms.py), the scenarios run with each tool's frozen-lockfile command. `ci-cached` has the lockfile and a full cache and no `node_modules`; `ci-frozen` has the lockfile alone, so it downloads everything.
+- **Testing**: [`test-suites.py hono`](./test-suites.py), hono's own suite at a pinned commit under Vitest and under `opal test`. The two are timed against each other only if every test that passes under Vitest passes under `opal test`; a runner that skips part of a suite would win by it.
+
+### Baseline: 2026-12-21, opal 0.5.0
+
+Laptop: AMD Ryzen 5 5625U (WSL limited to 8 of 12 threads), 16 GB RAM, Linux under WSL2. A local release build of 0.5.0, node 24.19.0, npm 12.0.2, bun 1.4.2, Vitest 5.0.1. Raw samples: [runtimes](./results/runtimes-20261221-223812.json) (10 rounds of 20 runs), [installs](./results/next-20261221-224921.json) (3 rounds of `ci-frozen`, 5 of `ci-cached`), [hono](./results/test-suites-hono-20261221-225227.json).
+
+| Timed | Opal | Against | Its time | Ratio | Budget | |
+|---|---|---|---|---|---|---|
+| `opal run hello.js` | 10.9 ms | node | 27.9 ms | 0.39× | at most 0.5× | met |
+| `opal run hello.js` | 10.9 ms | bun | 4.9 ms | 2.20× | at most 2× | **not met** |
+| `opal run hello.ts` | 11.4 ms | node | 69.3 ms | 0.16× | at most 0.5× | met |
+| `opal install --frozen-lockfile`, store full, no `node_modules`, Next.js starter | 1.41 s | `npm ci` | 15.25 s | 0.09× | at most 0.25× | met |
+| `opal install --frozen-lockfile`, store full, no `node_modules`, Next.js starter | 1.41 s | `bun install --frozen-lockfile` | 1.22 s | 1.16× | at most 1.5× | met |
+| `opal install --frozen-lockfile`, empty store, Next.js starter | 22.79 s | `npm ci` | 20.65 s | 1.10× | at most 0.6× | **not met** |
+| `opal test` on hono's suite | - | vitest | - | - | at most 1× | not measured: opal test passes 3,500 of the 5,713 tests vitest passes, and reports no test at all in 24 of the 112 files |
+
+Four of the seven are met, two are missed, and one can't be measured yet.
+
+- **`hello.js` against bun is 10% over.** Opal takes 10.9 ms and bun 4.9 ms. `opal --version`, which starts no engine, takes 2.5 ms, so about 8 ms is V8 starting from its snapshot and the bootstrap.
+- **A cold install is download-bound, and Opal's download is the slowest of the three.** Of Opal's 22.8 s, its own summary puts 21.6 s in fetching; `npm ci` takes 20.7 s and bun 12.4 s for the same tarballs over the same connection. The budget of 0.6× `npm ci` is a long way off: this run measured 1.10×.
+- **`opal test` doesn't run hono's suite yet**, so there is no time to compare. Of the 5,713 tests that pass under Vitest, 3,500 pass under `opal test`. 24 of the 112 test files report no test at all, for four reasons:
+  - 11 need `punycode/`, a specifier with a trailing slash that jsdom's dependencies use to get the package and not Node's built-in, and that `opal test` doesn't resolve;
+  - 7 give `describe` an `async` callback, which Vitest allows and Jest's rules, which `opal test` follows, refuse;
+  - 4 import through a cycle that reads `baseMimes` before the module defining it has run;
+  - 2 need the JSX import source the project sets in `vitest.config.ts`, which `opal test` doesn't read.
+
+  One run of each, for scale and not as a ratio: `opal test` 10.3 s, over all 152 test files it finds in the repository; Vitest 14.4 s over the 112 of its `main` project.
+
+To record a new baseline, with a release build of opal on `PATH` or passed as `--opal`:
+
+```sh
+python3 benchmarks/compare-runtimes.py bench
+python3 benchmarks/compare-pms.py next --tools opal,npm,bun --no-disk \
+    --rounds cold=1,ci=3,ci-frozen=3,warm=5,ci-cached=5,noop=0,add=0
+python3 benchmarks/test-suites.py hono --opal "$(command -v opal)"
+python3 benchmarks/budgets.py record --runtimes benchmarks/results/runtimes-<stamp>.json \
+    --installs benchmarks/results/next-<stamp>.json --tests benchmarks/results/test-suites-hono-<stamp>.json
+```
