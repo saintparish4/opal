@@ -6,7 +6,7 @@ Opal is pre-1.0, so a release can change behaviour you depend on. Anything that 
 
 ## [0.5.0] (2026-12-21)
 
-Opal runs JavaScript and TypeScript files, runs Jest and Vitest suites, and bundles. None of that is new to the binary: 0.4.2 and 0.4.3 were built from `master` to carry their security fixes, so they contain it, and their notes described only the fixes. This is the release that describes the rest, and it adds the checks that hold it in place: a CI gate on Node's own tests, the type stripper held to Node's on test262, and a recorded baseline for each performance budget. Apart from the `serde_json` update below, no command behaves differently from 0.4.3. No `opal.lock` format change.
+Opal runs JavaScript and TypeScript files, runs Jest and Vitest suites, and bundles. None of that is new to the binary: 0.4.2 and 0.4.3 were built from `master` to carry their security fixes, so they contain it, and their notes described only the fixes. This is the release that describes the rest, and it adds the checks that hold it in place: a CI gate on Node's own tests, the type stripper held to Node's on test262, and a recorded baseline for each performance budget. It also fixes two bugs that 0.4.3 has: `opal build` left out code that packages such as gsap and three.js need, and `opal x` kept options meant for the command it runs. No `opal.lock` format change.
 
 ### Security
 
@@ -41,6 +41,10 @@ Opal runs JavaScript and TypeScript files, runs Jest and Vitest suites, and bund
 - **`opal build`** bundles an entry file into one ES module with a source map, for Node (`--target node`, the default) or browsers (`--target browser`). The bundle behaves like the unbundled program under Node, by the contract in [crates/opal-bundler/SEMANTICS.md](./crates/opal-bundler/SEMANTICS.md), and anything the bundler cannot keep that way is refused with a code naming the module and line. `--why <module>` prints the import chain that pulls a module in. It parses and prints modules on every core: on esbuild's three.js benchmark (r108 copied ten times, 3,701 files), a rebuild with the module graph cached takes 654 ms (esbuild 708 ms, bun 418 ms), median of 10 rounds on one 8-thread machine; see [benchmarks/BENCHMARKS.md](./benchmarks/BENCHMARKS.md#bundling-esbuilds-threejs-benchmark).
 - `opal graph` resolves a `.jsx`/`.tsx` file's JSX runtime import when asked to (the bundler asks), and can resolve JavaScript modules exactly as Node does, without the extensions and indexes TypeScript adds.
 
+### Breaking
+
+- **`opal x` passes everything after the package to its command**, as `npx` and `bunx` do. An option of opal's own right after the package was opal's: `opal x create-app --yes` ran `create-app` with no `--yes`, `opal x tsc --help` printed opal's help, and a `--` there was dropped. Put options for opal before the package: `opal x --yes cowsay`.
+
 ### Changed
 
 - **Building from source takes less disk and time.** Each crate's integration tests build as one test binary, not one per file, and debug builds keep line tables for Opal's own crates and no debug info for dependencies: measured on one machine when the change was written, on 2026-10-26, `target/` after `cargo test --workspace --all-features` went from 5.8 GB to 2.4 GB and a rebuild after touching `opal-core` from 20.4 s to 4.6 s. A file's tests now run by module name, as in `cargo test -p opal-cli --test integration -- run_file::`; [CONTRIBUTING.md](./CONTRIBUTING.md) has the commands.
@@ -50,6 +54,7 @@ Opal runs JavaScript and TypeScript files, runs Jest and Vitest suites, and bund
 
 ### Fixed
 
+- **`opal build` keeps the statements that set up what a package exports.** In a package that says `"sideEffects": false` (or lists files), it left out every top-level statement whose result nothing read, `Observer.register = init` in gsap and `Object3D.DEFAULT_UP = new Vector3(0, 1, 0)` in three.js among them, so the bundle built and then failed when it ran. The field says that a module nothing uses may be dropped, and that is now all it does: a module that is used keeps its effects, also when it only passes a binding on. Bundles made with 0.4.3 or earlier that include such a package should be rebuilt. The rule is in [SEMANTICS.md](./crates/opal-bundler/SEMANTICS.md), rule 15.
 - `opal run`: an error made in a promise callback or a `process.nextTick` callback had one frame more in its stack than in Node (`at Object.drain`, Opal's own). The microtask queue now runs with no JavaScript frame under it when no tick is scheduled, as Node runs it, and otherwise under `process.processTicksAndRejections`, as in Node.
 - `opal run`: `fs.watch(path, { recursive: true })` on Linux returned a watcher that never fired, because Node's recursive watcher ignores the error that each file's watch fails with. It now throws that Opal doesn't implement `fs.watch` yet, as the plain form does.
 - `opal graph` no longer aborts with a stack overflow on a deeply nested module. It parsed on the main thread's 8 MiB, which overflowed at about 20,000 chained `?:`, a program Node runs; it now parses each module on a stack sized to the file, as `opal build` does. A module whose brackets nest more than 4,000 deep is not parsed, so its imports are not followed, and `--json` lists it under `diagnostics`.
