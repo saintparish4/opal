@@ -68,7 +68,7 @@ opal upgrade 0.3.1   # a specific version, older or newer
 
 If the new version changed the lockfile format, the next `opal install` in each project re-resolves `opal.lock` and says so. Commit the rewritten file: `opal install --frozen-lockfile` refuses to rewrite it, so CI fails until you do. An older Opal can't read a lockfile written by a newer one.
 
-There is no canary channel. Every release is a tagged [GitHub Release](https://github.com/saintparish4/opal/releases), and [CHANGELOG.md](./CHANGELOG.md) lists what changed in each. To run unreleased changes from `master`, build from source.
+There is no canary channel. Every release is a tagged [GitHub Release](https://github.com/saintparish4/opal/releases), and [CHANGELOG.md](./CHANGELOG.md) lists what changed in each. A release may have candidates before it, tagged like `v0.5.0-rc.1` and published as pre-releases: `opal upgrade` and the install script never pick one on their own, so a candidate is installed by name, with `opal upgrade v0.5.0-rc.1` or `OPAL_VERSION=v0.5.0-rc.1`, and `opal upgrade` from a candidate moves to the release once it is out. To run unreleased changes from `master`, build from source.
 
 ## Quickstart
 

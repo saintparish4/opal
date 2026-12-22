@@ -535,6 +535,60 @@ mod tests {
         }
     }
 
+    // A release candidate, such as 0.5.0-rc.1, is published as a GitHub
+    // pre-release, which `releases/latest` never names. So it is reached by
+    // name only, and these hold the three moves around it.
+    #[test]
+    fn test_a_release_candidate_installs_by_name() {
+        let fixture = Fixture::new("0.4.3");
+        fixture
+            .latest("v0.4.3")
+            .release("v0.5.0-rc.1", "0.5.0-rc.1", false);
+
+        let outcome = fixture.run(Some("v0.5.0-rc.1"), "0.4.3").expect("upgrade");
+
+        assert_eq!(
+            outcome,
+            Outcome::Upgraded {
+                from: version("0.4.3"),
+                to: version("0.5.0-rc.1")
+            }
+        );
+        assert!(fixture.installed().contains("opal 0.5.0-rc.1"));
+    }
+
+    #[test]
+    fn test_a_release_candidate_stays_while_the_latest_release_is_older() {
+        let fixture = Fixture::new("0.5.0-rc.1");
+        fixture.latest("v0.4.3").release("v0.4.3", "0.4.3", false);
+
+        assert_eq!(
+            fixture.run(None, "0.5.0-rc.1").expect("check"),
+            Outcome::NewerThanLatest {
+                current: version("0.5.0-rc.1"),
+                latest: version("0.4.3")
+            }
+        );
+        assert!(fixture.installed().contains("opal 0.5.0-rc.1"));
+    }
+
+    #[test]
+    fn test_a_release_candidate_upgrades_to_the_release_it_was_for() {
+        let fixture = Fixture::new("0.5.0-rc.1");
+        fixture.latest("v0.5.0").release("v0.5.0", "0.5.0", false);
+
+        let outcome = fixture.run(None, "0.5.0-rc.1").expect("upgrade");
+
+        assert_eq!(
+            outcome,
+            Outcome::Upgraded {
+                from: version("0.5.0-rc.1"),
+                to: version("0.5.0")
+            }
+        );
+        assert!(fixture.installed().contains("opal 0.5.0"));
+    }
+
     #[test]
     fn test_a_named_version_installs_even_if_older() {
         let fixture = Fixture::new("0.3.1");

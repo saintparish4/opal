@@ -68,17 +68,34 @@ jobs:
               version = os.environ["REQUESTED"] or built
               ref = os.environ["GITHUB_SHA"]
 
-          section, found = [], False
-          for line in open("CHANGELOG.md", encoding="utf-8"):
-              if line.startswith("## "):
-                  if found:
-                      break
-                  found = re.match(rf"## \[{re.escape(version)}\](\s|$)", line) is not None
-              elif found:
-                  section.append(line)
-          body = "".join(section).strip()
+          def section_for(wanted):
+              section, found = [], False
+              for line in open("CHANGELOG.md", encoding="utf-8"):
+                  if line.startswith("## "):
+                      if found:
+                          break
+                      found = re.match(rf"## \[{re.escape(wanted)}\](\s|$)", line) is not None
+                  elif found:
+                      section.append(line)
+              return "".join(section).strip()
+
+          # A pre-release (0.5.0-rc.1) is a candidate for the release it
+          # names, so without a section of its own its notes are that
+          # release's, under a line saying what it is and how to get it:
+          # nothing installs a pre-release unless asked for it by name.
+          base = version.split("-", 1)[0]
+          body = section_for(version)
+          if not body and base != version:
+              body = section_for(base)
+              if body:
+                  body = (
+                      f"**A pre-release of {base}.** `install.sh` and `opal upgrade` keep installing the "
+                      f"latest release; this one is installed by name, with `opal upgrade v{version}` or "
+                      f"`curl -fsSL https://opalx.dev/install.sh | OPAL_VERSION=v{version} bash`. "
+                      f"What follows is the changelog for {base} as it stood at this tag.\n\n" + body
+                  )
           if not body:
-              sys.exit(f"CHANGELOG.md has no section for {version}: add `## [{version}] (date)` before tagging")
+              sys.exit(f"CHANGELOG.md has no section for {version}: add `## [{base}] (date)` before tagging")
 
           # A link relative to the repository resolves against the release
           # page on GitHub, not the file, so it is pinned to this ref instead.
@@ -277,11 +294,20 @@ jobs:
       # token. It uploads to a draft and publishes last, so a release is never
       # visible with files missing, and it refuses a tag that already has a
       # release rather than replacing that release's files.
+      #
+      # A tag whose version has a pre-release part (v0.5.0-rc.1) is published
+      # as a pre-release and never as the latest: install.sh and `opal
+      # upgrade` both install whatever GitHub calls the latest release, so a
+      # candidate marked latest would be handed to everyone.
       - name: Publish GitHub Release
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          channel=()
+          case "$GITHUB_REF_NAME" in
+            *-*) channel=(--prerelease --latest=false) ;;
+          esac
           gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS \
-            --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+            --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag "${channel[@]}"
