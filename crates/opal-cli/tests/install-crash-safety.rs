@@ -513,6 +513,47 @@ impl SplitMix64 {
     }
 }
 
+/// The span random kill delays are drawn from: a whole fresh run and a
+/// quarter more, so that a run which finishes before its kill arrives is
+/// sampled too, as the smaller part.
+///
+/// It starts from one timed run, which alone is a poor measure. That run is
+/// the test's first, made while every other test in this binary is starting,
+/// and it can take many times what the runs after it do. On a CI runner all
+/// 23 kills of a run then arrived after their command had finished, and the
+/// test failed, having interrupted nothing. A first run faster than the rest
+/// is as wrong the other way: no kill ever reaches the end of a run.
+///
+/// So the first kill of each trial, the one made on a fresh project,
+/// corrects it. A kill that found its run finished shows a run is shorter
+/// than that delay, and one that interrupted shows it is longer. The window
+/// is brought down to five quarters of the first and up to five quarters of
+/// the second.
+struct Window(u64);
+
+impl Window {
+    fn of(run: Duration) -> Self {
+        Window(Self::reach(run))
+    }
+
+    fn reach(delay: Duration) -> u64 {
+        (delay.as_micros() as u64 * 5 / 4).max(1)
+    }
+
+    fn delay(&self, random: &mut SplitMix64) -> Duration {
+        Duration::from_micros(random.below(self.0))
+    }
+
+    fn learn(&mut self, delay: Duration, landed: Landed) {
+        let reach = Self::reach(delay);
+        self.0 = if landed == Landed::AfterFinishing {
+            self.0.min(reach)
+        } else {
+            self.0.max(reach)
+        };
+    }
+}
+
 /// Where in an install a timed kill arrived.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Landed {
@@ -549,9 +590,8 @@ fn test_kills_at_random_moments_converge() {
     let reference = World::depending_on(&fixtures, &dependencies);
     let started = Instant::now();
     reference.install();
-    // Anywhere in a whole cold install, and a little past its end, so a run
-    // that finishes before the kill arrives is sampled too.
-    let window = started.elapsed().as_micros() as u64 * 5 / 4;
+    // Anywhere in a whole cold install, and a little past its end.
+    let mut window = Window::of(started.elapsed());
     let expected = reference.snapshot();
     let mut landed: BTreeMap<Landed, usize> = BTreeMap::new();
 
@@ -560,14 +600,17 @@ fn test_kills_at_random_moments_converge() {
         // Up to three kills in a row, so one can land in the recovery from
         // the last.
         let delays: Vec<Duration> = (0..1 + random.below(3))
-            .map(|_| Duration::from_micros(random.below(window)))
+            .map(|_| window.delay(&mut random))
             .collect();
         let context = format!("OPAL_CHAOS_SEED={seed}, trial {trial}, killed after {delays:?}");
 
-        for delay in &delays {
-            *landed
-                .entry(world.install_killed_after(*delay))
-                .or_default() += 1;
+        for (index, delay) in delays.iter().enumerate() {
+            let arrived = world.install_killed_after(*delay);
+            // Only the first is a whole cold install; the rest recover.
+            if index == 0 {
+                window.learn(*delay, arrived);
+            }
+            *landed.entry(arrived).or_default() += 1;
             assert!(
                 world.cache_is_clean(),
                 "{context}: cache failed verification"
@@ -817,19 +860,24 @@ fn test_adds_killed_at_random_moments_converge() {
     let reference = world_before_adding(&fixtures);
     let started = Instant::now();
     reference.run(ADDED);
-    let window = started.elapsed().as_micros() as u64 * 5 / 4;
+    let mut window = Window::of(started.elapsed());
     let expected = reference.snapshot();
     let mut landed: BTreeMap<Landed, usize> = BTreeMap::new();
 
     for trial in 0..trials {
         let world = world_before_adding(&fixtures);
         let delays: Vec<Duration> = (0..1 + random.below(3))
-            .map(|_| Duration::from_micros(random.below(window)))
+            .map(|_| window.delay(&mut random))
             .collect();
         let context = format!("OPAL_CHAOS_SEED={seed}, trial {trial}, killed after {delays:?}");
 
-        for delay in &delays {
-            *landed.entry(world.killed_after(ADDED, *delay)).or_default() += 1;
+        for (index, delay) in delays.iter().enumerate() {
+            let arrived = world.killed_after(ADDED, *delay);
+            // Only the first is a whole add; the rest recover from a kill.
+            if index == 0 {
+                window.learn(*delay, arrived);
+            }
+            *landed.entry(arrived).or_default() += 1;
             assert!(
                 world.cache_is_clean(),
                 "{context}: cache failed verification"
