@@ -8,18 +8,34 @@
 //! for byte; where node refuses one, it must be refused with the same error
 //! code.
 //!
-//! Needs node 24.19.0 on PATH, so it is `#[ignore]`d in the ordinary suite:
+//! `test262_matches_node` does the same over test262's `test/language`: every
+//! file there is JavaScript, most of it written to sit on an edge of the
+//! grammar, and a stripper has to hand JavaScript back untouched or refuse it
+//! exactly where node's does. Where the two differ today is recorded, file by
+//! file, in tests/strip/test262.json, and the test fails when a file joins
+//! that list or leaves it. `OPAL_WRITE_TEST262=1` rewrites the record.
+//!
+//! Both need node 24.19.0 on PATH, so they are `#[ignore]`d in the ordinary
+//! suite:
 //!
 //! ```text
 //! cargo test -p opal-core --test integration -- --ignored --nocapture strip_cross_check::
 //! ```
+//!
+//! The test262 one takes its checkout from $OPAL_TEST262, or clones the
+//! pinned commit's `test/language` into target/test262-language on first use.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use opal_core::typescript::strip_types;
-use serde_json::Value;
+use serde_json::{Value, json};
+
+/// The commit crates/opal-bundler/test262/run.py pins.
+const TEST262_COMMIT: &str = "d53ebc8b1931d9f1541e43d59650776e4b766248";
+const TEST262_URL: &str = "https://github.com/tc39/test262";
 
 const NODE_STRIP: &str = r#"
 const { stripTypeScriptTypes } = require("node:module");
@@ -34,21 +50,67 @@ const results = inputs.map((source) => {
 process.stdout.write(JSON.stringify(results));
 "#;
 
-fn ts_files(dir: &Path, out: &mut Vec<PathBuf>) {
+fn files(dir: &Path, extensions: &[&str], out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            ts_files(&path, out);
+            files(&path, extensions, out);
         } else if path
             .extension()
-            .is_some_and(|e| e == "ts" || e == "mts" || e == "cts")
+            .is_some_and(|e| extensions.iter().any(|x| e == *x))
             && !path.to_string_lossy().ends_with(".d.ts")
         {
             out.push(path);
         }
+    }
+}
+
+/// What node's stripper makes of each source, in order.
+fn node_strips(sources: &[&str]) -> Vec<Value> {
+    let mut results = Vec::with_capacity(sources.len());
+    // In batches, so node never holds the whole corpus and its output at once.
+    for batch in sources.chunks(4096) {
+        let mut node = Command::new("node")
+            .args(["--no-warnings", "-e", NODE_STRIP])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("run node");
+        let payload = serde_json::to_vec(batch).unwrap();
+        node.stdin.take().unwrap().write_all(&payload).unwrap();
+        let output = node.wait_with_output().unwrap();
+        let batch: Vec<Value> = serde_json::from_slice(&output.stdout).expect("node's results");
+        results.extend(batch);
+    }
+    results
+}
+
+/// What a stripper did with a source: its output, or the error's code and
+/// message.
+type Outcome = Result<String, (String, String)>;
+
+enum Verdict {
+    SameOutput,
+    SameRefusal,
+    Differs { node: Outcome, opal: Outcome },
+}
+
+fn compare(source: &str, expected: &Value) -> Verdict {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+    let node: Outcome = if expected["ok"].as_bool().unwrap() {
+        Ok(text(&expected["output"]))
+    } else {
+        Err((text(&expected["code"]), text(&expected["message"])))
+    };
+    let opal: Outcome =
+        strip_types(source).map_err(|error| (error.kind.code().to_string(), error.message));
+    match (&node, &opal) {
+        (Ok(theirs), Ok(ours)) if theirs == ours => Verdict::SameOutput,
+        (Err((theirs, _)), Err((ours, _))) if theirs == ours => Verdict::SameRefusal,
+        _ => Verdict::Differs { node, opal },
     }
 }
 
@@ -64,48 +126,28 @@ fn matches_node() {
         .map(|(i, c)| (format!("case {i}"), c))
         .collect();
     if let Some(dirs) = std::env::var_os("OPAL_STRIP_CORPUS") {
-        let mut files = Vec::new();
+        let mut found = Vec::new();
         for dir in std::env::split_paths(&dirs) {
-            ts_files(&dir, &mut files);
+            files(&dir, &["ts", "mts", "cts"], &mut found);
         }
-        for file in files {
+        for file in found {
             if let Ok(source) = std::fs::read_to_string(&file) {
                 inputs.push((file.display().to_string(), source));
             }
         }
     }
 
-    let mut node = Command::new("node")
-        .args(["--no-warnings", "-e", NODE_STRIP])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("run node");
     let sources: Vec<&str> = inputs.iter().map(|(_, s)| s.as_str()).collect();
-    let payload = serde_json::to_vec(&sources).unwrap();
-    node.stdin.take().unwrap().write_all(&payload).unwrap();
-    let output = node.wait_with_output().unwrap();
-    let results: Vec<Value> = serde_json::from_slice(&output.stdout).expect("node's results");
+    let results = node_strips(&sources);
 
     let mut failures = Vec::new();
     let (mut same_output, mut same_refusal) = (0, 0);
     for ((name, source), expected) in inputs.iter().zip(&results) {
-        let ours = strip_types(source);
-        match (expected["ok"].as_bool().unwrap(), &ours) {
-            (true, Ok(output)) if output == expected["output"].as_str().unwrap() => {
-                same_output += 1
-            }
-            (false, Err(error)) if expected["code"].as_str() == Some(error.kind.code()) => {
-                same_refusal += 1
-            }
-            _ => failures.push(format!(
-                "{name}: {source:?}\n  node: {}\n  opal: {:?}",
-                if expected["ok"].as_bool().unwrap() {
-                    format!("{:?}", expected["output"].as_str().unwrap())
-                } else {
-                    format!("{} {}", expected["code"], expected["message"])
-                },
-                ours
+        match compare(source, expected) {
+            Verdict::SameOutput => same_output += 1,
+            Verdict::SameRefusal => same_refusal += 1,
+            Verdict::Differs { node, opal } => failures.push(format!(
+                "{name}: {source:?}\n  node: {node:?}\n  opal: {opal:?}"
             )),
         }
     }
@@ -115,4 +157,196 @@ fn matches_node() {
         failures.len()
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// test262's `test/language` at the pinned commit: $OPAL_TEST262 when set,
+/// otherwise a sparse clone under target/, made on first use.
+fn test262_language() -> PathBuf {
+    if let Some(checkout) = std::env::var_os("OPAL_TEST262") {
+        return PathBuf::from(checkout).join("test/language");
+    }
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/test262-language")
+        .join(TEST262_COMMIT);
+    if !checkout.join(".git").exists() {
+        std::fs::create_dir_all(checkout.parent().unwrap()).unwrap();
+        let git = |arguments: &[&str]| {
+            let status = Command::new("git")
+                .args(arguments)
+                .status()
+                .expect("run git");
+            assert!(status.success(), "git {arguments:?}");
+        };
+        let path = checkout.to_str().unwrap();
+        git(&[
+            "clone",
+            "--quiet",
+            "--filter=blob:none",
+            "--no-checkout",
+            "--sparse",
+            TEST262_URL,
+            path,
+        ]);
+        git(&["-C", path, "sparse-checkout", "set", "test/language"]);
+        git(&["-C", path, "checkout", "--quiet", TEST262_COMMIT]);
+    }
+    checkout.join("test/language")
+}
+
+#[test]
+#[ignore = "needs node on PATH and test262, which it clones on first use"]
+fn test262_matches_node() {
+    let record_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/strip/test262.json");
+    let node_version = Command::new("node")
+        .arg("--version")
+        .output()
+        .expect("run node");
+    let node_version = String::from_utf8(node_version.stdout)
+        .unwrap()
+        .trim()
+        .to_string();
+
+    let root = test262_language();
+    let mut found = Vec::new();
+    files(&root, &["js"], &mut found);
+    found.sort();
+    assert!(
+        !found.is_empty(),
+        "no test262 files under {}",
+        root.display()
+    );
+    let inputs: Vec<(String, String)> = found
+        .iter()
+        .filter_map(|file| {
+            // A few test262 files are deliberately not UTF-8; node's stripper
+            // takes a string, so there is nothing to compare them on.
+            let source = std::fs::read_to_string(file).ok()?;
+            let name = file
+                .strip_prefix(&root)
+                .unwrap()
+                .to_str()?
+                .replace('\\', "/");
+            Some((format!("test/language/{name}"), source))
+        })
+        .collect();
+    let sources: Vec<&str> = inputs.iter().map(|(_, s)| s.as_str()).collect();
+    let results = node_strips(&sources);
+
+    // How the two differ, then the message of whichever refused, then the
+    // files: a file's place in this is what the record holds it to.
+    let mut differ: BTreeMap<&str, BTreeMap<String, Vec<&str>>> = BTreeMap::new();
+    let (mut same_output, mut same_refusal) = (0, 0);
+    for ((name, source), expected) in inputs.iter().zip(&results) {
+        let (how, message) = match compare(source, expected) {
+            Verdict::SameOutput => {
+                same_output += 1;
+                continue;
+            }
+            Verdict::SameRefusal => {
+                same_refusal += 1;
+                continue;
+            }
+            Verdict::Differs {
+                node: Err((_, message)),
+                opal: Ok(_),
+            } => ("node refuses, opal strips", message),
+            Verdict::Differs {
+                node: Ok(_),
+                opal: Err((_, message)),
+            } => ("node strips, opal refuses", message),
+            Verdict::Differs {
+                node: Ok(_),
+                opal: Ok(_),
+            } => ("both strip, to different text", String::new()),
+            Verdict::Differs {
+                node: Err((theirs, _)),
+                opal: Err((ours, _)),
+            } => (
+                "both refuse, with different codes",
+                format!("node {theirs}, opal {ours}"),
+            ),
+        };
+        differ
+            .entry(how)
+            .or_default()
+            .entry(message)
+            .or_default()
+            .push(name);
+    }
+    let how_many = |how: &str| -> usize {
+        differ
+            .get(how)
+            .map_or(0, |m| m.values().map(Vec::len).sum())
+    };
+    let differing: usize = differ.keys().map(|how| how_many(how)).sum();
+    println!(
+        "test262 {} test/language, node {node_version}: {} files, {same_output} stripped as node strips them, {same_refusal} refused as node refuses them, {differing} differ",
+        &TEST262_COMMIT[..12],
+        inputs.len(),
+    );
+    for how in differ.keys() {
+        println!("  {how}: {}", how_many(how));
+    }
+
+    if std::env::var_os("OPAL_WRITE_TEST262").is_some() {
+        let record = json!({
+            "note": "The type stripper against node's module.stripTypeScriptTypes on every file of test262's test/language, written by strip_cross_check::test262_matches_node under OPAL_WRITE_TEST262=1. `differ` is how the two differ, then the message of the one that refused, then the files. The test fails when a file joins a way of differing or leaves it.",
+            "test262": TEST262_COMMIT,
+            "node": node_version,
+            "files": inputs.len(),
+            "same_output": same_output,
+            "same_refusal": same_refusal,
+            "differing": differing,
+            "differ": differ,
+        });
+        let text = serde_json::to_string_pretty(&record).unwrap() + "\n";
+        std::fs::write(&record_path, text).unwrap();
+        return;
+    }
+
+    let record: Value = serde_json::from_str(
+        &std::fs::read_to_string(&record_path).expect("tests/strip/test262.json"),
+    )
+    .unwrap();
+    assert_eq!(
+        record["test262"], TEST262_COMMIT,
+        "the record is of another test262 commit"
+    );
+    assert_eq!(
+        record["node"], node_version,
+        "the record was made against another node; the comparison is to that release's stripper"
+    );
+    let by_file = |differ: &Value| -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for (how, messages) in differ.as_object().unwrap() {
+            for names in messages.as_object().unwrap().values() {
+                for name in names.as_array().unwrap() {
+                    out.insert(name.as_str().unwrap().to_string(), how.clone());
+                }
+            }
+        }
+        out
+    };
+    let recorded = by_file(&record["differ"]);
+    let now = by_file(&serde_json::to_value(&differ).unwrap());
+    let new: Vec<String> = now
+        .iter()
+        .filter(|(name, how)| recorded.get(*name) != Some(*how))
+        .map(|(name, how)| format!("{name}: {how}"))
+        .collect();
+    let gone: Vec<&String> = recorded
+        .keys()
+        .filter(|name| !now.contains_key(*name))
+        .collect();
+    assert!(
+        new.is_empty(),
+        "{} files differ from node in a way the record doesn't list:\n{}",
+        new.len(),
+        new.join("\n")
+    );
+    assert!(
+        gone.is_empty(),
+        "{} files in the record no longer differ; rewrite it with OPAL_WRITE_TEST262=1:\n{gone:#?}",
+        gone.len()
+    );
 }

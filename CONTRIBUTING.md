@@ -82,6 +82,12 @@ cargo test -p opal-pm --test integration -- --ignored --nocapture npm_cross_chec
 # opal run against npm run on the same package.json, and opal x against npx; needs npm
 cargo test -p opal-cli --test integration -- --ignored npm_run_cross_check::
 
+# opal run against node on the same files, the type stripper against node's (on test262's
+# test/language too, cloned on first use), and resolution against node's; needs node 24.19.0
+cargo test --release -p opal-cli --test integration -- --ignored node_cross_check::
+cargo test --release -p opal-core --test integration -- --ignored --nocapture strip_cross_check::
+cargo test --release -p opal-core --test integration -- --ignored --nocapture node_resolution_cross_check::
+
 # Node's own tests under opal run: fails if a file in compat/node-tests-baseline.json
 # stops passing; needs node 24.19.0 and a release build
 python3 compat/node-tests.py gate

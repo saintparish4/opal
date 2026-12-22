@@ -240,7 +240,10 @@ jobs:
   # and the exit status, for the corpora in crates/opal-cli/tests/node-diff/
   # (util.inspect's layout, Buffer's encodings); and the TypeScript stripper
   # held to node's own (module.stripTypeScriptTypes) on
-  # crates/opal-core/tests/strip/cases.json; and module resolution held to
+  # crates/opal-core/tests/strip/cases.json and on every file of test262's
+  # test/language, where the files the two differ on are recorded in
+  # crates/opal-core/tests/strip/test262.json and a file joining or leaving
+  # that record fails; and module resolution held to
   # require.resolve and node's ES module resolver on generated package trees.
   # node is pinned to the release
   # the runtime is measured against; the tests refuse any other.
