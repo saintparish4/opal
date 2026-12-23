@@ -14,7 +14,7 @@
 - **One binary for the everyday commands.** Install, add and remove dependencies, run scripts, run a file, bundle, and run tests, without installing a separate tool for each.
 - **Installs that match npm's.** Opal picks the versions npm would, with a few [documented differences](#limitations), and lays out `node_modules` the way npm does, so Node loads it as usual.
 - **A shared store.** Files are hardlinked into `node_modules` from one content-addressed store shared by all your projects. A second copy of the same project adds little disk space (see [Benchmarks](#benchmarks)).
-- **Faster than npm at installing.** On two cloud machines, the 0.6.0 release candidate installed a Next.js app faster than npm in every scenario: 18 to 19× on a reinstall, 4 to 6× on a first install, and 2× in CI. v0.5.0, the current release, is slower than that. Bun is faster than Opal in most scenarios, and pnpm in several (see [Benchmarks](#benchmarks)).
+- **Faster than npm at installing.** On two cloud machines, 0.6.0 installed a Next.js app faster than npm in every scenario: 18 to 19× on a reinstall, 4 to 6× on a first install, and 2× in CI. Bun is faster than Opal in most scenarios, and pnpm in several (see [Benchmarks](#benchmarks)).
 - **Checked against the originals.** Resolution is cross-checked against npm's, `opal run` against `npm run`, the runtime against Node's output, and `opal test` against Jest and Vitest. Where Opal differs, the difference is written down.
 
 ## Install
@@ -38,7 +38,7 @@ The Linux binaries need glibc 2.34 or newer (Ubuntu 22.04+, Debian 12+, Fedora 3
 curl -fsSL https://opalx.dev/install.sh | bash
 
 # a specific version
-curl -fsSL https://opalx.dev/install.sh | OPAL_VERSION=v0.5.0 bash
+curl -fsSL https://opalx.dev/install.sh | OPAL_VERSION=v0.6.0 bash
 
 # from source (prerequisites are in CONTRIBUTING.md)
 git clone https://github.com/saintparish4/opal && cd opal
@@ -206,7 +206,7 @@ How fast it is: on esbuild's three.js benchmark (3,701 files), a rebuild with th
 
 ## Benchmarks
 
-Opal 0.6.0-rc.1, the published release candidate, against npm, pnpm, yarn and bun, each installing the same `package.json`. Measured on 2026-12-23 with [`benchmarks/compare-pms.py`](./benchmarks/compare-pms.py) on two cloud machines, one with a fast disk and one with a slow one. Each cell is the median of 5 runs, with the fastest in bold. `install.sh` installs v0.5.0 until 0.6.0 is out, and v0.5.0 is slower than this: see [against 0.5.0](#against-050).
+Opal 0.6.0-rc.1, the release candidate that became 0.6.0 with no change but its version number, against npm, pnpm, yarn and bun, each installing the same `package.json`. Measured on 2026-12-23 with [`benchmarks/compare-pms.py`](./benchmarks/compare-pms.py) on two cloud machines, one with a fast disk and one with a slow one. Each cell is the median of 5 runs, with the fastest in bold.
 
 Scenarios:
 
@@ -287,7 +287,7 @@ Absolute times depend on the machine and the network, so compare tools within on
 To reproduce:
 
 ```sh
-# install opal v0.6.0-rc.1, npm, pnpm, yarn and bun
+# install opal, npm, pnpm, yarn and bun
 for p in express next; do
   python3 benchmarks/compare-pms.py $p --opal "$(command -v opal)" --tools opal,npm,pnpm,yarn,bun \
     --rounds cold=5,ci=5,warm=5,ci-cached=5,noop=5,add=5
