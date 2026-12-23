@@ -10,6 +10,7 @@ autotests = false
 
 [dependencies]
 blake3.workspace = true
+libc.workspace = true
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
 oxc_ast_visit.workspace = true

@@ -353,6 +353,33 @@ fn test_unknown_cas_version_is_refused_by_verify_and_install() {
     );
 }
 
+/// A record damaged on disk: a bad sector, an edit, or a write a power cut
+/// ended early. It carries its body's hash, so it reads as absent.
+#[test]
+fn test_a_packument_record_damaged_on_disk_is_fetched_again() {
+    let store = Store::new();
+    let first = store.installed("first");
+    let packuments = PackumentCache::new(store.cache().join("packuments"));
+    let mut damaged = 0;
+    for shard in std::fs::read_dir(packuments.root()).unwrap() {
+        for record in std::fs::read_dir(shard.unwrap().path()).unwrap() {
+            let path = record.unwrap().path();
+            let mut bytes = std::fs::read(&path).unwrap();
+            let last = bytes.len() - 2;
+            bytes[last] ^= 0x20;
+            std::fs::write(&path, bytes).unwrap();
+            damaged += 1;
+        }
+    }
+    assert!(damaged > 0);
+    assert!(packuments.get(&store.registry.url(), "leaf").is_none());
+
+    let output = store.opal(&first, &["add", "other"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(packuments.get(&store.registry.url(), "leaf").is_some());
+}
+
+/// One the registry sent that way, whole and hashed as such.
 #[test]
 fn test_garbled_packument_record_known_gap_fails_every_add_that_keeps_the_package() {
     let store = Store::new();

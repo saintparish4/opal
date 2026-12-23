@@ -1092,6 +1092,7 @@ name = "opal-core"
 version = "0.5.0"
 dependencies = [
  "blake3",
+ "libc",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",

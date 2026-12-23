@@ -311,6 +311,17 @@ impl World {
         output.status.success()
     }
 
+    /// Files of packages a killed install was storing, still in the cache.
+    fn half_stored_files(&self) -> usize {
+        std::fs::read_dir(self.cache.join("cas/tmp"))
+            .expect("list the store's tmp")
+            .filter(|entry| {
+                let name = entry.as_ref().expect("entry").file_name();
+                name.to_string_lossy().starts_with("batch-")
+            })
+            .count()
+    }
+
     fn manifest(&self) -> String {
         std::fs::read_to_string(self.project.join("package.json")).expect("package.json")
     }
@@ -419,10 +430,12 @@ fn test_a_kill_at_any_stage_converges_on_re_run() {
     let expected = reference.snapshot();
 
     let mut reached_any = false;
+    let mut left_any = false;
     for point in FAULT_POINTS {
         let world = World::new(&fixtures);
         let reached = world.install_killed_at(point);
         reached_any |= reached;
+        left_any |= world.half_stored_files() > 0;
 
         // Whatever the kill left behind, the store must never contain an object
         // that disagrees with its own hash.
@@ -435,6 +448,11 @@ fn test_a_kill_at_any_stage_converges_on_re_run() {
             "{point}: cache dirty after recovery"
         );
         assert_eq!(
+            world.half_stored_files(),
+            0,
+            "{point}: what the killed install was storing is still there"
+        );
+        assert_eq!(
             world.snapshot(),
             expected,
             "{point}: re-running did not converge on the clean state"
@@ -444,6 +462,7 @@ fn test_a_kill_at_any_stage_converges_on_re_run() {
         reached_any,
         "no fault point was reached — the pipeline moved out from under this test"
     );
+    assert!(left_any, "no kill landed while a package was being stored");
 }
 
 #[test]
@@ -967,7 +986,7 @@ fn test_collection_waits_for_an_in_flight_install() {
     let fixtures = Fixtures::new();
     let world = World::new(&fixtures);
 
-    // Parked mid-extract: the lockfile is written, some objects are in the CAS,
+    // Parked mid-extract: the lockfile is written, a package is half stored,
     // and the install still holds the cache lock shared.
     let mut install = world.install_parked_at("pm-mid-extract");
 

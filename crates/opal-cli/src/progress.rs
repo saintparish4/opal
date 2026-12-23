@@ -9,11 +9,12 @@
 //!
 //! On a terminal, resolving and linking are each one spinner line. Fetching is
 //! a spinner line counting packages, with a bar under it for every tarball in
-//! flight: its name, a thirty-cell line, and bytes against the total. The
-//! look is uv's. A bar exists for as long as its download does, so sixteen at
-//! once is the most there can be, and small packages come and go faster than
-//! they can be read; what holds still long enough to see is whatever is slow,
-//! which is what a progress display is for.
+//! flight, up to [`BARS_MAX`]: its name, a thirty-cell line, and bytes against
+//! the total. The look is uv's. A bar exists for as long as its download does,
+//! and small packages come and go faster than they can be read; what holds
+//! still long enough to see is whatever is slow, which is what a progress
+//! display is for. Past the limit a download waits for a line, the largest
+//! first, since it is the one most likely to still be there.
 //!
 //! Colour is decoration only. Without it the bar's unfilled part is blank
 //! instead of dim, so the fill still shows.
@@ -122,6 +123,9 @@ const NAME_WIDTH_MIN: usize = 20;
 const BAR_CELLS: usize = 30;
 /// `181.85 KiB/1023.99 KiB`: a side is eleven columns at its widest.
 const BYTES_CELLS: usize = 11 + 1 + 11;
+/// The most bars drawn at once. Four times as many downloads can be running,
+/// which is more lines than most terminals have.
+const BARS_MAX: usize = 16;
 /// What is shown when the terminal's width can't be read, as in a test.
 const COLUMNS_ASSUMED: usize = 100;
 
@@ -193,6 +197,8 @@ struct Downloads {
     done: usize,
     /// In the order they are drawn, which is ascending by size.
     transfers: Vec<Transfer>,
+    /// Running, with no line to be drawn on yet.
+    undrawn: Vec<Undrawn>,
     longest_name: usize,
     /// Absent when nothing is drawn, as in a test.
     term: Option<Term>,
@@ -203,6 +209,12 @@ struct Transfer {
     id: PackageId,
     total: Option<u64>,
     bar: ProgressBar,
+}
+
+struct Undrawn {
+    id: PackageId,
+    total: Option<u64>,
+    received: u64,
 }
 
 impl Downloads {
@@ -227,6 +239,7 @@ impl Downloads {
             packages,
             done: 0,
             transfers: Vec::new(),
+            undrawn: Vec::new(),
             longest_name: 0,
             term,
             colour,
@@ -256,14 +269,31 @@ impl Downloads {
             }
             return;
         }
+        if let Some(retried) = self.undrawn.iter_mut().find(|other| &other.id == id) {
+            retried.total = total.or(retried.total);
+            retried.received = 0;
+            return;
+        }
+        if self.transfers.len() >= BARS_MAX {
+            self.undrawn.push(Undrawn {
+                id: id.clone(),
+                total,
+                received: 0,
+            });
+            return;
+        }
+        self.draw(id, total, 0);
+    }
 
+    fn draw(&mut self, id: &PackageId, total: Option<u64>, received: u64) {
         let name = id.name.clone();
         let before = self.layout();
         self.longest_name = self.longest_name.max(console::measure_text_width(&name));
         let layout = self.layout();
         let bar = ProgressBar::with_draw_target(total, ProgressDrawTarget::hidden())
             .with_style(transfer_style(layout, total.is_some(), self.colour))
-            .with_message(name);
+            .with_message(name)
+            .with_position(received);
         let shown: Vec<Option<u64>> = self.transfers.iter().map(|other| other.total).collect();
         let index = slot_for(&shown, total);
         // The counting line is the first, so every bar sits one below its
@@ -289,9 +319,11 @@ impl Downloads {
         }
     }
 
-    fn advance(&self, id: &PackageId, bytes: u64) {
+    fn advance(&mut self, id: &PackageId, bytes: u64) {
         if let Some(transfer) = self.transfers.iter().find(|transfer| &transfer.id == id) {
             transfer.bar.inc(bytes);
+        } else if let Some(undrawn) = self.undrawn.iter_mut().find(|other| &other.id == id) {
+            undrawn.received += bytes;
         }
     }
 
@@ -305,6 +337,13 @@ impl Downloads {
             let transfer = self.transfers.remove(index);
             transfer.bar.finish_and_clear();
             self.multi.remove(&transfer.bar);
+            let largest = (0..self.undrawn.len()).max_by_key(|at| self.undrawn[*at].total);
+            if let Some(next) = largest {
+                let next = self.undrawn.swap_remove(next);
+                self.draw(&next.id, next.total, next.received);
+            }
+        } else {
+            self.undrawn.retain(|other| &other.id != id);
         }
         self.done += 1;
         self.root.set_message(self.count());
@@ -407,7 +446,7 @@ impl Progress for Bar {
     }
 
     fn downloaded(&self, id: &PackageId, bytes: u64) {
-        if let Some(Drawn::Downloads(downloads)) = self.current().as_ref() {
+        if let Some(Drawn::Downloads(downloads)) = self.current().as_mut() {
             downloads.advance(id, bytes);
         }
     }

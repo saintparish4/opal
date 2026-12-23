@@ -14,8 +14,8 @@
 //! `round_trips * rtt` rather than needing a different model.
 //!
 //! Latency is half of a network. The other half is that bytes take time to
-//! arrive, and they share one link however many requests are open: sixteen
-//! downloads at once do not move sixteen times the data. With a bandwidth
+//! arrive, and they share one link however many requests are open: 64
+//! downloads at once do not move 64 times the data. With a bandwidth
 //! set, every response body is charged against one shared pipe, so
 //! concurrency can overlap the waiting but never the transfer. Without that
 //! floor a parallel fetcher measures several times faster here than it is on

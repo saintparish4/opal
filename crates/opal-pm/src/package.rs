@@ -10,9 +10,10 @@
 use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
-use opal_core::atomic::write_atomic;
-use opal_core::cas::{Cas, CasError};
+use opal_core::atomic::write_atomic_unsynced;
+use opal_core::cas::{Batch, Cas, CasError};
 use opal_core::fault::{self, FaultPoint};
 use opal_core::hash::{ContentHash, HashBuilder};
 use opal_core::path::NormalizedPath;
@@ -20,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::integrity::{Integrity, IntegrityError};
 use crate::locks::CacheLock;
-use crate::parallel;
+use crate::parallel::{self, Gate};
 use crate::semver::Version;
 
 /// Tarball downloaded, integrity not yet checked.
@@ -33,7 +34,7 @@ const BUFFERED_ENTRY_BYTES: u64 = 8 * 1024 * 1024;
 
 /// How many buffered bytes wait to be stored before the decoder stops and
 /// stores them. This, not the package's size, is what an ingest holds in
-/// memory — and sixteen packages are being ingested at once.
+/// memory — and one package per core is being ingested at once.
 const BATCH_BYTES: u64 = BUFFERED_ENTRY_BYTES;
 
 /// Which ceiling a tarball ran into.
@@ -78,7 +79,7 @@ impl Default for Limits {
         }
     }
 }
-/// Some of the tarball's files are in the CAS, the index is not yet written.
+/// Some of the tarball's files are written, and none is in the CAS yet.
 pub const FAULT_MID_EXTRACT: FaultPoint = FaultPoint::new("pm-mid-extract");
 
 /// Bumped when the index shape changes.
@@ -172,6 +173,8 @@ pub struct PackageStore {
     pointers: PathBuf,
     limits: Limits,
     ingest_threads: usize,
+    /// How many packages are unpacked at once, across every clone.
+    ingests: Arc<Gate>,
 }
 
 /// A tar entry read into memory, waiting to be stored.
@@ -193,6 +196,7 @@ impl PackageStore {
             pointers,
             limits: Limits::default(),
             ingest_threads: parallel::workers(),
+            ingests: Arc::new(Gate::new(parallel::workers())),
         })
     }
 
@@ -349,9 +353,13 @@ impl PackageStore {
 
     /// Verifies a tarball, files it into the CAS, and records its index.
     ///
-    /// Safe to run twice: every write underneath is content-addressed or
-    /// atomic, so a killed ingest leaves at worst some already-verified objects
-    /// and no pointer — and the next run redoes exactly the missing part.
+    /// Safe to run twice. A package's files are stored as one batch and enter
+    /// the CAS together, after a sync, so a killed ingest leaves temp files
+    /// and no pointer, and the next run does that package again.
+    ///
+    /// The pointer is not synced. One a power cut damaged does not parse, or
+    /// names an index that is not there, and [`Self::lookup`] reads either as
+    /// a package that was never stored.
     pub fn ingest(
         &self,
         name: &str,
@@ -360,7 +368,9 @@ impl PackageStore {
         tarball: &[u8],
     ) -> Result<ContentHash, PackageError> {
         fault::checkpoint(FAULT_BEFORE_VERIFY);
+        let working = self.ingests.enter();
         integrity.verify(tarball)?;
+        let objects = self.cas.batch();
 
         let decoder = flate2::read::GzDecoder::new(tarball);
         let mut archive = tar::Archive::new(decoder);
@@ -428,7 +438,7 @@ impl PackageStore {
             // holding a 10 MB native binary in memory to get it.
             if size <= BUFFERED_ENTRY_BYTES {
                 if batch_bytes + size > BATCH_BYTES {
-                    self.store_batch(&mut batch, &mut files)?;
+                    self.store_batch(&objects, &mut batch, &mut files)?;
                     batch_bytes = 0;
                 }
                 let mut bytes = Vec::with_capacity(size as usize);
@@ -449,9 +459,9 @@ impl PackageStore {
             } else {
                 // A path may appear twice in a tarball and the later entry
                 // wins, so what was read before this one is recorded first.
-                self.store_batch(&mut batch, &mut files)?;
+                self.store_batch(&objects, &mut batch, &mut files)?;
                 batch_bytes = 0;
-                let hash = self.cas.put_reader(&mut entry)?;
+                let hash = objects.put_reader(&mut entry)?;
                 files.insert(
                     path,
                     PackageFile {
@@ -466,7 +476,7 @@ impl PackageStore {
                 fault::checkpoint(FAULT_MID_EXTRACT);
             }
         }
-        self.store_batch(&mut batch, &mut files)?;
+        self.store_batch(&objects, &mut batch, &mut files)?;
         if !files.is_empty() && !announced_mid_extract {
             fault::checkpoint(FAULT_MID_EXTRACT);
         }
@@ -484,25 +494,28 @@ impl PackageStore {
             version: version.clone(),
             files,
         };
-        let hash = self.cas.put(&index.to_bytes())?;
+        let hash = objects.put(&index.to_bytes())?;
+        // What is left is waiting for the disk, and another package can be
+        // unpacked meanwhile.
+        drop(working);
+        objects.commit()?;
 
         let pointer = self.pointer_path(integrity);
-        write_atomic(&pointer, format!("{hash}\n").as_bytes(), None)
+        write_atomic_unsynced(&pointer, format!("{hash}\n").as_bytes())
             .map_err(|source| PackageError::io(pointer, source))?;
         Ok(hash)
     }
 
-    /// Stores the buffered entries and records them, leaving `batch` empty.
+    /// Writes the buffered entries into `objects` and records them, leaving
+    /// `batch` empty.
     ///
-    /// A package's files are stored several at a time because each store ends
-    /// in an fsync, and a filesystem journal commits the fsyncs it is handed
-    /// together: one thread storing `next`'s 8,520 files waits out a commit per
-    /// file, where several threads share each commit. Every write underneath
-    /// is content-addressed, so two threads storing at once cannot disturb
-    /// each other, and the order they finish in reaches nothing: the entries
-    /// are recorded in tarball order, into a sorted map.
+    /// On several threads, for the packages with thousands of files, of which
+    /// the last one unpacked has the machine to itself. The order they finish
+    /// in reaches nothing: the entries are recorded in tarball order, into a
+    /// sorted map.
     fn store_batch(
         &self,
+        objects: &Batch<'_>,
         batch: &mut Vec<Buffered>,
         files: &mut BTreeMap<NormalizedPath, PackageFile>,
     ) -> Result<(), PackageError> {
@@ -515,7 +528,7 @@ impl PackageStore {
             self.ingest_threads.min(batch.len()),
             Vec::new,
             |position, stored: &mut Vec<(usize, ContentHash)>| {
-                stored.push((*position, self.cas.put(&batch[*position].bytes)?));
+                stored.push((*position, objects.put(&batch[*position].bytes)?));
                 Ok::<(), PackageError>(())
             },
         )?;
@@ -592,6 +605,55 @@ mod tests {
         let cas = Cas::open(directory.path().join("cas")).unwrap();
         let store = PackageStore::open(cas, directory.path()).unwrap();
         (directory, store)
+    }
+
+    /// What a power cut can leave of a pointer, which is written unsynced:
+    /// nothing, part of it, or one that names an index which was lost.
+    #[test]
+    fn test_a_pointer_a_power_cut_damaged_reads_as_a_package_never_stored() {
+        let (_directory, store) = store();
+        let bytes = tarball(&[("package/index.js", b"module.exports = 1;\n", 0o644)]);
+        let integrity = Integrity::of(crate::integrity::Algorithm::Sha512, &bytes);
+        let version = Version::new(1, 0, 0);
+        let hash = store.ingest("demo", &version, &integrity, &bytes).unwrap();
+        let pointer = store.pointer_path(&integrity);
+
+        for damaged in [
+            String::new(),
+            hash.to_hex()[..20].to_string(),
+            "\0".repeat(65),
+        ] {
+            std::fs::write(&pointer, &damaged).unwrap();
+            assert_eq!(store.lookup(&integrity).unwrap(), None, "{damaged:?}");
+            assert_eq!(
+                store.ingest("demo", &version, &integrity, &bytes).unwrap(),
+                hash
+            );
+            assert_eq!(store.lookup(&integrity).unwrap(), Some(hash));
+        }
+        std::fs::remove_file(store.cas().object_path(&hash)).unwrap();
+        assert_eq!(store.lookup(&integrity).unwrap(), None);
+    }
+
+    /// The names of the last objects stored can be lost with the pointer that
+    /// needs them kept.
+    #[test]
+    fn test_a_package_missing_an_object_is_not_intact() {
+        let (_directory, store) = store();
+        let bytes = tarball(&[
+            ("package/index.js", b"module.exports = 1;\n", 0o644),
+            ("package/other.js", b"module.exports = 2;\n", 0o644),
+        ]);
+        let integrity = Integrity::of(crate::integrity::Algorithm::Sha512, &bytes);
+        let version = Version::new(1, 0, 0);
+        let hash = store.ingest("demo", &version, &integrity, &bytes).unwrap();
+        let index = store.intact(&hash).unwrap().expect("whole");
+        let lost = index.file("other.js").unwrap().hash;
+        std::fs::remove_file(store.cas().object_path(&lost)).unwrap();
+
+        assert!(store.intact(&hash).unwrap().is_none());
+        store.ingest("demo", &version, &integrity, &bytes).unwrap();
+        assert!(store.intact(&hash).unwrap().is_some());
     }
 
     #[test]

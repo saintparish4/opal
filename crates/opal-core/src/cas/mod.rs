@@ -15,10 +15,30 @@
 //! hex digest rather than the usual git-style remainder, so an object carries
 //! its own key: [`Cas::audit`] needs no side table to check content against key.
 //!
-//! Writes never touch the final path directly. Bytes go to `tmp/`, get fsynced,
-//! get re-hashed from disk, and only then are renamed into `objects/`. A process
-//! killed at any point in that sequence leaves an orphaned temp file, never a
-//! corrupt object.
+//! # What the store promises
+//!
+//! **An object under its key is whole, whatever happened to the machine.** Its
+//! bytes were on the disk before it was given its name, so neither a killed
+//! process nor a power cut can leave one that is torn or empty.
+//!
+//! **What was stored in the last moments before a power cut may be gone.** The
+//! names themselves are not forced to disk. A lost one is found missing by
+//! whoever looks for it, and its package is downloaded again.
+//!
+//! The first is not optional: [`Cas::check`] passes an object on its mode and
+//! time alone, so a torn one would be linked into projects unnoticed. The
+//! second is what the first costs nothing without: a cache that forgets its
+//! newest entries is slower, not wrong.
+//!
+//! So writes go to `tmp/`, are sealed, and are synced; and only then are they
+//! renamed into `objects/`. The sync is one for a whole [`Batch`], not one per
+//! file: a Next.js app is 18,500 files, and syncing each of them, and its
+//! directory after it, was most of its first install.
+//!
+//! The bytes are not read back. They are hashed on their way from memory to
+//! the file, and what a read would return straight after is the page cache's
+//! copy of them, which says nothing about the disk. A write the disk refused
+//! is what the sync reports.
 //!
 //! Objects are hardlinked into projects, so an object's inode is also a file
 //! under some `node_modules`, and a write there (as root, or after a `chmod`)
@@ -28,15 +48,18 @@
 //! touched one with one `lstat`, and re-hashes only the second kind.
 
 pub mod gc;
+mod sync;
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use crate::atomic::{TempFile, write_atomic};
 use crate::fault::{self, FaultPoint};
 use crate::hash::{ContentHash, ContentHasher, HASH_HEX_LEN};
+use sync::Syncer;
 
 /// Bytes are on disk, the hash is not yet known.
 pub const FAULT_MID_WRITE: FaultPoint = FaultPoint::new("cas-mid-write");
@@ -49,7 +72,7 @@ fn sealed_mtime() -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(SEALED_MTIME_SECS)
 }
 
-/// Temp file written, fsynced, and hash-verified; the rename has not run.
+/// Temp files written, sealed and synced; no rename has run.
 pub const FAULT_BEFORE_RENAME: FaultPoint = FaultPoint::new("cas-before-rename");
 
 /// Bumped when the on-disk layout changes in a way older builds misread.
@@ -58,6 +81,11 @@ pub const LAYOUT_VERSION: u32 = 1;
 const VERSION_FILE: &str = "CAS_VERSION";
 const OBJECTS_DIR: &str = "objects";
 const TMP_DIR: &str = "tmp";
+/// Prefixes of names in `tmp/`. A batch's files are told apart because an
+/// install that finds itself alone removes the ones a killed install left
+/// ([`Cas::sweep_batches`]), and must not take another tool's.
+const TMP_OBJECT: &str = "obj";
+const TMP_BATCH: &str = "batch";
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, thiserror::Error)]
@@ -78,13 +106,6 @@ pub enum CasError {
     #[error("object {hash} contains content hashing to {actual}")]
     Corrupt {
         hash: ContentHash,
-        actual: ContentHash,
-    },
-
-    /// The bytes read back from the temp file did not hash to what was written.
-    #[error("write verification failed: hashed {expected} while writing, {actual} on readback")]
-    WriteVerification {
-        expected: ContentHash,
         actual: ContentHash,
     },
 
@@ -113,21 +134,75 @@ pub struct Cas {
     root: PathBuf,
     objects: PathBuf,
     tmp: PathBuf,
+    /// Shared by every clone, so packages stored at once share their syncs.
+    syncer: Arc<Syncer>,
+}
+
+/// An object written to `tmp/` and sealed, and not yet synced or named.
+struct Staged {
+    temp: TempFile,
+    hash: ContentHash,
+}
+
+/// Objects stored together: written as they come, and all made durable by one
+/// sync in [`Batch::commit`], which is what puts them in the store. Until then
+/// nothing can find them, and dropping the batch removes them.
+///
+/// Every method takes `&self`, so several threads can fill one batch.
+pub struct Batch<'a> {
+    cas: &'a Cas,
+    staged: Mutex<Vec<Staged>>,
+}
+
+impl Batch<'_> {
+    /// Adds bytes. Ones already in the store cost a hash and a `stat`.
+    pub fn put(&self, bytes: &[u8]) -> Result<ContentHash> {
+        let hash = ContentHash::of(bytes);
+        if !self.cas.contains(&hash) {
+            self.add(self.cas.stage(TMP_BATCH, bytes)?);
+        }
+        Ok(hash)
+    }
+
+    /// Adds a stream without holding it in memory.
+    pub fn put_reader(&self, reader: impl Read) -> Result<ContentHash> {
+        let staged = self.cas.stage(TMP_BATCH, reader)?;
+        let hash = staged.hash;
+        self.add(staged);
+        Ok(hash)
+    }
+
+    fn add(&self, staged: Staged) {
+        self.staged
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(staged);
+    }
+
+    /// Syncs everything added, then gives each object its name.
+    pub fn commit(self) -> Result<()> {
+        let staged = self
+            .staged
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.cas.publish(staged)
+    }
 }
 
 impl Cas {
     /// Opens (creating if needed) a store at `root`.
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         let root = root.as_ref().to_path_buf();
-        let store = Self {
-            objects: root.join(OBJECTS_DIR),
-            tmp: root.join(TMP_DIR),
-            root,
-        };
-
-        for dir in [&store.root, &store.objects, &store.tmp] {
+        let (objects, tmp) = (root.join(OBJECTS_DIR), root.join(TMP_DIR));
+        for dir in [&root, &objects, &tmp] {
             fs::create_dir_all(dir).map_err(|source| CasError::io(dir, source))?;
         }
+        let store = Self {
+            syncer: Arc::new(Syncer::open(&tmp).map_err(|source| CasError::io(&tmp, source))?),
+            objects,
+            tmp,
+            root,
+        };
         store.check_layout_version()?;
         Ok(store)
     }
@@ -153,10 +228,8 @@ impl Cas {
     /// Stores bytes, returning their hash.
     ///
     /// Hashes before writing, so bytes already in the store cost one hash and a
-    /// `stat` rather than a temp file, an fsync, a read-back and a rename.
-    /// [`Self::put_reader`] cannot do this — it only learns the hash by
-    /// streaming the bytes somewhere — so it dedupes after the write instead,
-    /// which is correct but pays full price for content it already has.
+    /// `stat` rather than a temp file, a sync and a rename. For more than one
+    /// object, [`Self::batch`] shares the sync between them.
     pub fn put(&self, bytes: &[u8]) -> Result<ContentHash> {
         let hash = ContentHash::of(bytes);
         if self.contains(&hash) {
@@ -171,10 +244,27 @@ impl Cas {
         self.put_reader(file)
     }
 
-    /// Stores a stream: temp file, fsync, verify, rename.
-    pub fn put_reader(&self, mut reader: impl Read) -> Result<ContentHash> {
+    /// Stores a stream, whose hash is known only once it has been written.
+    pub fn put_reader(&self, reader: impl Read) -> Result<ContentHash> {
+        let staged = self.stage(TMP_OBJECT, reader)?;
+        let hash = staged.hash;
+        self.publish(vec![staged])?;
+        Ok(hash)
+    }
+
+    /// Starts a group of objects that one sync makes durable.
+    pub fn batch(&self) -> Batch<'_> {
+        Batch {
+            cas: self,
+            staged: Mutex::default(),
+        }
+    }
+
+    /// Writes a stream to `tmp/`, hashing it on the way, and seals the file.
+    /// Sealed here and not after the sync, so the sync covers the seal.
+    fn stage(&self, prefix: &str, mut reader: impl Read) -> Result<Staged> {
         let mut temp =
-            TempFile::create(&self.tmp, "obj").map_err(|e| CasError::io(&self.tmp, e))?;
+            TempFile::create(&self.tmp, prefix).map_err(|e| CasError::io(&self.tmp, e))?;
         let mut hasher = ContentHasher::new();
         let mut buffer = vec![0u8; COPY_BUFFER_BYTES];
         let mut wrote_a_chunk = false;
@@ -196,34 +286,58 @@ impl Cas {
             }
         }
 
-        let hash = hasher.finish();
-        temp.sync_and_close()
+        seal(temp.file_mut())
+            .and_then(|()| sync::written(temp.file_mut()))
             .map_err(|source| CasError::io(temp.path(), source))?;
+        // A package can have more files than a process may have open.
+        temp.close();
+        Ok(Staged {
+            temp,
+            hash: hasher.finish(),
+        })
+    }
 
-        // Read the bytes back off the filesystem before trusting them. This is
-        // the step that makes a short write or a bad disk fail loudly here,
-        // instead of quietly becoming an object that lies about its own hash.
-        let readback = ContentHash::of_file(temp.path())
-            .map_err(|source| CasError::io(temp.path(), source))?;
-        if readback != hash {
-            return Err(CasError::WriteVerification {
-                expected: hash,
-                actual: readback,
-            });
+    /// Makes staged objects durable, then renames each to its key.
+    fn publish(&self, staged: Vec<Staged>) -> Result<()> {
+        // Identical content may have been stored since; its temp file drops
+        // away, and there may be nothing left to sync.
+        let staged: Vec<Staged> = staged
+            .into_iter()
+            .filter(|object| !self.contains(&object.hash))
+            .collect();
+        if staged.is_empty() {
+            return Ok(());
         }
-
-        let target = self.object_path(&hash);
-        if target.is_file() {
-            // Identical content is already stored; the temp file drops away.
-            // This is the deduplication PRD §4.3 wants across packages.
-            return Ok(hash);
-        }
-
-        seal(temp.path()).map_err(|source| CasError::io(temp.path(), source))?;
+        self.syncer
+            .sync(staged.iter().map(|object| object.temp.path()))
+            .map_err(|source| CasError::io(&self.tmp, source))?;
         fault::checkpoint(FAULT_BEFORE_RENAME);
-        temp.persist(&target)
-            .map_err(|source| CasError::io(&target, source))?;
-        Ok(hash)
+        for Staged { temp, hash } in staged {
+            let target = self.object_path(&hash);
+            temp.persist_unsynced(&target)
+                .map_err(|source| CasError::io(&target, source))?;
+        }
+        Ok(())
+    }
+
+    /// Removes what killed installs left in `tmp/`, and says how many files.
+    ///
+    /// A kill loses the packages in flight, which can be hundreds of
+    /// megabytes, and nothing would reuse them. The caller must know that no
+    /// other install is running against this store.
+    pub fn sweep_batches(&self) -> Result<usize> {
+        let mut removed = 0;
+        for path in self.temp_files()? {
+            let ours = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(TMP_BATCH));
+            if ours {
+                fs::remove_file(&path).map_err(|source| CasError::io(&path, source))?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
     }
 
     /// Reads an object.
@@ -290,7 +404,9 @@ impl Cas {
             return Ok(());
         }
         match self.verify(hash) {
-            Ok(()) => seal(&path).map_err(|source| CasError::io(&path, source)),
+            Ok(()) => File::open(&path)
+                .and_then(|file| seal(&file))
+                .map_err(|source| CasError::io(&path, source)),
             Err(error @ CasError::Corrupt { .. }) => {
                 match fs::remove_file(&path) {
                     // Another thread found it first.
@@ -457,11 +573,20 @@ fn read_dir(path: &Path) -> Result<impl Iterator<Item = Result<fs::DirEntry>> + 
     Ok(entries.map(move |entry| entry.map_err(|source| CasError::io(&path, source))))
 }
 
-/// Read-only, with the sealed modification time. The time is set through a
-/// read-only handle, which the owner of a file may always do.
-fn seal(path: &Path) -> io::Result<()> {
-    File::open(path)?.set_modified(sealed_mtime())?;
-    set_read_only(path)
+/// Read-only, with the sealed modification time. Both are set through the open
+/// file, and the owner of a file may do either through any handle to it.
+fn seal(file: &File) -> io::Result<()> {
+    file.set_modified(sealed_mtime())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        // Objects are immutable by construction; making them read-only means an
+        // accidental in-place write fails instead of silently invalidating the
+        // key. It also protects the hardlinks Phase 1 fans out into
+        // node_modules, which share these inodes.
+        file.set_permissions(fs::Permissions::from_mode(0o444))?;
+    }
+    Ok(())
 }
 
 fn is_sealed(metadata: &fs::Metadata) -> bool {
@@ -476,23 +601,6 @@ fn is_sealed(metadata: &fs::Metadata) -> bool {
     #[cfg(not(unix))]
     {
         metadata.permissions().readonly()
-    }
-}
-
-fn set_read_only(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        // Objects are immutable by construction; making them read-only means an
-        // accidental in-place write fails instead of silently invalidating the
-        // key. It also protects the hardlinks Phase 1 fans out into
-        // node_modules, which share these inodes.
-        fs::set_permissions(path, fs::Permissions::from_mode(0o444))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Ok(())
     }
 }
 
@@ -554,6 +662,77 @@ mod tests {
         let hash = cas.put_file(&source).unwrap();
         assert_eq!(hash, ContentHash::of(&payload));
         assert_eq!(cas.size_of(&hash).unwrap(), payload.len() as u64);
+    }
+
+    #[test]
+    fn test_a_batch_is_in_the_store_only_once_committed() {
+        let (_dir, cas) = store();
+        let batch = cas.batch();
+        let small = batch.put(b"small").unwrap();
+        let again = batch.put(b"small").unwrap();
+        let streamed = batch.put_reader(&b"streamed"[..]).unwrap();
+        assert_eq!(small, again);
+        assert!(!cas.contains(&small) && !cas.contains(&streamed));
+        assert_eq!(cas.temp_files().unwrap().len(), 3);
+
+        batch.commit().unwrap();
+
+        assert_eq!(cas.read(&small).unwrap(), b"small");
+        assert_eq!(cas.read(&streamed).unwrap(), b"streamed");
+        cas.check(&small).unwrap();
+        cas.check(&streamed).unwrap();
+        assert!(cas.temp_files().unwrap().is_empty());
+        assert!(cas.audit().unwrap().is_clean());
+    }
+
+    #[test]
+    fn test_a_dropped_batch_leaves_nothing() {
+        let (_dir, cas) = store();
+        let batch = cas.batch();
+        batch.put(b"never committed").unwrap();
+        drop(batch);
+        assert!(cas.temp_files().unwrap().is_empty());
+        assert!(cas.object_hashes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_batches_filled_and_committed_at_once_all_arrive() {
+        let (_dir, cas) = store();
+        std::thread::scope(|scope| {
+            for thread in 0..16 {
+                let cas = cas.clone();
+                scope.spawn(move || {
+                    for round in 0..4 {
+                        let batch = cas.batch();
+                        // Some content shared between batches in flight.
+                        for file in 0..8 {
+                            batch.put(format!("{round}-{file}").as_bytes()).unwrap();
+                            batch
+                                .put(format!("{thread}-{round}-{file}").as_bytes())
+                                .unwrap();
+                        }
+                        batch.commit().unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(cas.object_hashes().unwrap().len(), 16 * 4 * 8 + 4 * 8);
+        assert!(cas.temp_files().unwrap().is_empty());
+        assert!(cas.audit().unwrap().is_clean());
+    }
+
+    #[test]
+    fn test_a_sweep_takes_a_killed_batch_and_nothing_else() {
+        let (_dir, cas) = store();
+        for prefix in [TMP_BATCH, TMP_OBJECT] {
+            // Forgotten, as by a killed process: no Drop cleanup.
+            std::mem::forget(TempFile::create(&cas.tmp, prefix).unwrap());
+        }
+        assert_eq!(cas.sweep_batches().unwrap(), 1);
+        let left = cas.temp_files().unwrap();
+        assert_eq!(left.len(), 1);
+        let name = left[0].file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with(TMP_OBJECT), "{name}");
     }
 
     #[test]

@@ -28,7 +28,7 @@ use opal_core::fault::FaultPoint;
 use crate::edit::{self, AddRequest, Addition, EditError, Group};
 use crate::link::{self, Fetched, FetchedPackage, Layout, LinkError, LinkReport};
 use crate::lockfile::{self, LockfileError};
-use crate::locks::InstallLock;
+use crate::locks::{CacheLock, InstallLock};
 use crate::manifest::{
     DEPENDENCY_SCRIPTS, DependencyClass, Manifest, ManifestError, PROJECT_SCRIPTS, Spec,
 };
@@ -371,6 +371,14 @@ fn run(
     // which would otherwise be free to sweep an object between marking it and
     // this run creating it. Project lock first, then cache lock, always:
     // collection takes only the cache lock, so no cycle is possible.
+    //
+    // First, the packages a killed install was in the middle of storing. An
+    // exclusive lock being free is what says no install is storing any now;
+    // when it is not, whoever comes next clears them. Tidying, like the temp
+    // files above, and never a reason to fail.
+    if let Ok(Some(_alone)) = CacheLock::try_exclusive(store.cache_root()) {
+        let _ = store.cas().sweep_batches();
+    }
     let _cache_lock = store.lock_shared()?;
 
     let mut report = InstallReport::default();

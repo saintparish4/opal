@@ -80,6 +80,30 @@ impl TempFile {
         }
     }
 
+    /// Closes the handle and leaves getting the bytes to disk to someone else.
+    pub fn close(&mut self) {
+        self.file = None;
+    }
+
+    /// Renames into place and leaves the directory's entry to reach the disk
+    /// when the filesystem gets to it.
+    pub fn persist_unsynced(mut self, target: &Path) -> io::Result<()> {
+        if let Err(error) = fs::rename(&self.path, target) {
+            // The directory is almost always there, so it is made only when
+            // the rename says it is not.
+            let Some(parent) = target
+                .parent()
+                .filter(|_| error.kind() == io::ErrorKind::NotFound)
+            else {
+                return Err(error);
+            };
+            fs::create_dir_all(parent)?;
+            fs::rename(&self.path, target)?;
+        }
+        self.persisted = true;
+        Ok(())
+    }
+
     /// Renames into place. The caller must have called [`Self::sync_and_close`].
     ///
     /// `target` must be on the same filesystem as the temp directory, or the
@@ -107,6 +131,21 @@ impl Drop for TempFile {
         self.file = None;
         let _ = fs::remove_file(&self.path);
     }
+}
+
+/// [`write_atomic`] without the fsyncs, for a record that can tell whether it
+/// is whole and that costs only a little work to lose.
+///
+/// Against a killed process it is the same: a reader sees the old file or the
+/// new one. After a power cut `path` can be gone, empty, or hold part of what
+/// was written, so whatever reads it has to notice and treat it as absent.
+pub fn write_atomic_unsynced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write as _;
+
+    let mut temp = TempFile::create(path.parent().unwrap_or(Path::new(".")), "write")?;
+    temp.file_mut().write_all(bytes)?;
+    temp.close();
+    temp.persist_unsynced(path)
 }
 
 /// Writes `bytes` to `path` atomically, through a temp file in the same

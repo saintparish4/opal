@@ -13,18 +13,24 @@
 //! record holds the time *inside its own body*, nothing reads a file's mtime,
 //! and packuments live outside the CAS precisely so no content-addressed
 //! invariant is weakened by a document the registry is free to change under us.
+//!
+//! A record carries the hash of its own body, so one that was damaged, or that
+//! a power cut left half written, reads as absent and is fetched again. That
+//! is what lets records be written without an fsync, of which a first install
+//! of a Next.js app would otherwise wait for 860.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use opal_core::atomic::write_atomic;
+use opal_core::atomic::write_atomic_unsynced;
 use opal_core::hash::ContentHash;
 
 /// A registry that sends no `Cache-Control` gets npm's own answer for
 /// packuments, which is what the public registry sends today.
 pub const DEFAULT_MAX_AGE: Duration = Duration::from_secs(300);
 
-const RECORD_VERSION: u32 = 1;
+/// 2 added the body's hash. A record of another version reads as absent.
+const RECORD_VERSION: u32 = 2;
 const EMPTY: &str = "-";
 
 /// One cached packument response.
@@ -49,9 +55,10 @@ impl Record {
             .unwrap_or_default()
             .as_secs();
         let mut out = format!(
-            "opal-packument {RECORD_VERSION}\netag {}\nfetched {fetched}\nmax-age {}\n\n",
+            "opal-packument {RECORD_VERSION}\netag {}\nfetched {fetched}\nmax-age {}\nbody {}\n\n",
             self.etag.as_deref().unwrap_or(EMPTY),
-            self.max_age.as_secs()
+            self.max_age.as_secs(),
+            ContentHash::of(&self.body)
         )
         .into_bytes();
         out.extend_from_slice(&self.body);
@@ -74,18 +81,24 @@ impl Record {
         let mut etag = None;
         let mut fetched = None;
         let mut max_age = None;
+        let mut hash = None;
         for line in lines {
             let (key, value) = line.split_once(' ')?;
             match key {
                 "etag" => etag = (value != EMPTY).then(|| value.to_string()),
                 "fetched" => fetched = value.parse::<u64>().ok(),
                 "max-age" => max_age = value.parse::<u64>().ok(),
+                "body" => hash = ContentHash::parse_hex(value).ok(),
                 _ => {}
             }
         }
 
+        let body = body.get(2..)?;
+        if hash? != ContentHash::of(body) {
+            return None;
+        }
         Some(Self {
-            body: body.get(2..)?.to_vec(),
+            body: body.to_vec(),
             etag,
             fetched: UNIX_EPOCH + Duration::from_secs(fetched?),
             max_age: Duration::from_secs(max_age?),
@@ -124,7 +137,7 @@ impl PackumentCache {
     /// already in hand, and the only cost of losing it is fetching it again.
     pub fn put(&self, base: &str, name: &str, record: &Record) {
         let path = self.record_path(base, name);
-        let _ = write_atomic(&path, &record.render(), None);
+        let _ = write_atomic_unsynced(&path, &record.render());
     }
 
     /// Drops records older than `keep`, and anything unreadable.
@@ -198,6 +211,39 @@ mod tests {
         assert_eq!(read.etag, stored.etag);
         assert_eq!(read.fetched, stored.fetched);
         assert_eq!(read.max_age, stored.max_age);
+    }
+
+    /// Damage anywhere, or a write cut short, is a record that isn't there. A
+    /// body that no longer parses would otherwise fail every install that
+    /// needs the package until someone deleted the file.
+    #[test]
+    fn test_a_record_damaged_anywhere_or_cut_short_reads_as_absent() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PackumentCache::new(directory.path());
+        let (base, name) = ("https://registry.example", "left-pad");
+        cache.put(
+            base,
+            name,
+            &record("{\"name\":\"left-pad\",\"versions\":{}}"),
+        );
+        let path = cache.record_path(base, name);
+        let whole = std::fs::read(&path).unwrap();
+        assert!(cache.get(base, name).is_some());
+
+        for length in 0..whole.len() {
+            std::fs::write(&path, &whole[..length]).unwrap();
+            assert!(cache.get(base, name).is_none(), "cut to {length} bytes");
+        }
+        let body = whole.len() - 10;
+        let mut flipped = whole.clone();
+        flipped[body] ^= 1;
+        std::fs::write(&path, &flipped).unwrap();
+        assert!(cache.get(base, name).is_none());
+        std::fs::write(&path, vec![0; whole.len()]).unwrap();
+        assert!(cache.get(base, name).is_none());
+
+        std::fs::write(&path, &whole).unwrap();
+        assert!(cache.get(base, name).is_some());
     }
 
     #[test]
