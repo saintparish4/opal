@@ -192,7 +192,11 @@ jobs:
           if wrong:
               sys.exit(f"not owned by root: {', '.join(wrong)}")
           PY
-          shasum -a 256 "$archive" > "${archive}.sha256"
+          # The same tar again, a third smaller, for install.sh where there is
+          # xz to unpack it. The gzip stays: `opal upgrade` in every release
+          # so far asks for it by name.
+          gzip -dc "$archive" | xz -9e > "${archive%.gz}.xz"
+          shasum -a 256 "$archive" "${archive%.gz}.xz" > "${archive}.sha256"
 
       - name: Upload artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -200,6 +204,7 @@ jobs:
           name: ${{ env.BIN_NAME }}-${{ matrix.asset }}
           path: |
             ${{ env.BIN_NAME }}-${{ matrix.asset }}.tar.gz
+            ${{ env.BIN_NAME }}-${{ matrix.asset }}.tar.xz
             ${{ env.BIN_NAME }}-${{ matrix.asset }}.tar.gz.sha256
           if-no-files-found: error
 
@@ -276,7 +281,9 @@ jobs:
       - name: Attest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: dist/*.tar.gz
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.tar.xz
 
   release:
     name: Publish release
@@ -331,10 +338,12 @@ jobs:
             targets+=(macos-arm64)
           fi
           for asset in "${targets[@]}"; do
-            if [ ! -f "dist/${BIN_NAME}-${asset}.tar.gz" ]; then
-              echo "::error::no archive for ${asset}"
-              exit 1
-            fi
+            for archive in "${BIN_NAME}-${asset}".tar.{gz,xz}; do
+              if [ ! -f "dist/${archive}" ]; then
+                echo "::error::no ${archive}"
+                exit 1
+              fi
+            done
           done
           if [ "$APPLE_SILICON" = abandoned ]; then
             last="$(gh api "repos/$GH_REPO/releases?per_page=50" --jq \
@@ -369,7 +378,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          for archive in dist/*.tar.gz; do
+          for archive in dist/*.tar.gz dist/*.tar.xz; do
             gh attestation verify "$archive" \
               --repo "$GH_REPO" \
               --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
@@ -396,5 +405,5 @@ jobs:
           case "$GITHUB_REF_NAME" in
             *-*) channel=(--prerelease --latest=false) ;;
           esac
-          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.tar.xz dist/SHA256SUMS \
             --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag "${channel[@]}"

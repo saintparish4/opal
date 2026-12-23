@@ -83,6 +83,12 @@ libc = "0.2.189"
 # is outside what `cargo deny` checks.
 v8 = "152.2.0"
 
+# Without the symbol table, which is a quarter of the binary and mostly V8's.
+# What goes with it is the function names in a panic's backtrace; the message,
+# and the file and line it came from, stay.
+[profile.release]
+strip = "symbols"
+
 # Debug builds keep line tables for opal's own crates, enough for a panic's
 # backtrace to name the file and line, and no debug info for dependencies.
 # Full debug info is most of target/ (V8's bindings, oxc and swc are large)

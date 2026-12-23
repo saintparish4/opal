@@ -133,7 +133,7 @@ add_to_path() {
 }
 
 main() {
-  local asset archive expected actual version
+  local asset archive smaller sum expected actual version
 
   asset="$(detect_asset)"
   archive="${BIN_NAME}-${asset}.tar.gz"
@@ -144,13 +144,23 @@ main() {
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp" "$staged"' EXIT
 
-  log "downloading ${archive} (${VERSION})"
   curl -fsSL "$(release_url "SHA256SUMS")" -o "$tmp/SHA256SUMS" ||
     die "download failed — is ${VERSION} a real release? https://github.com/${REPO}/releases"
   # `|| true`: a platform that isn't listed is no match, which is an answer
   # and not a failure for `set -e` to stop at.
   expected="$(grep -F "  ${archive}" "$tmp/SHA256SUMS" | awk '{print $1}' || true)"
   [ -n "$expected" ] || die_not_built "$asset" "$archive"
+  # The same files, a third smaller. Releases up to 0.5.0 don't have one, and
+  # not every system has xz.
+  if command -v xz >/dev/null 2>&1; then
+    smaller="${BIN_NAME}-${asset}.tar.xz"
+    sum="$(grep -F "  ${smaller}" "$tmp/SHA256SUMS" | awk '{print $1}' || true)"
+    if [ -n "$sum" ]; then
+      archive="$smaller"
+      expected="$sum"
+    fi
+  fi
+  log "downloading ${archive} (${VERSION})"
   curl -fsSL "$(release_url "$archive")" -o "$tmp/$archive" ||
     die "downloading ${archive} failed"
   actual="$(sha256_of "$tmp/$archive")"
@@ -159,7 +169,10 @@ main() {
   log "checksum verified"
 
   mkdir -p "$INSTALL_DIR"
-  tar -xzf "$tmp/$archive" -C "$tmp"
+  case "$archive" in
+    *.xz) xz -dc "$tmp/$archive" | tar -xf - -C "$tmp" ;;
+    *) tar -xzf "$tmp/$archive" -C "$tmp" ;;
+  esac
   # Staged beside its destination, not run from $tmp: /tmp is often mounted
   # noexec, and a rename within one directory replaces an existing opal
   # only once the new one has been shown to start.
