@@ -4,7 +4,7 @@ What changed in each Opal release, newest first.
 
 Opal is pre-1.0, so a release can change behaviour you depend on. Anything that does is under **Breaking**, and every release says whether it changes the `opal.lock` format. Dates are when the release was published. The numbers are measurements made at the time on one machine, and they compare a release with the one before it. Opal against npm, pnpm, yarn, and bun is in [benchmarks/BENCHMARKS.md](./benchmarks/BENCHMARKS.md).
 
-## [Unreleased]
+## [0.6.0] (2026-12-23)
 
 A release about how long `opal install` takes. For a Next.js app on a cloud machine with a slow disk, against 0.5.0 on the same machine: a first install went from 10.5 s to 2.3 s, a CI install from 7.2 s to 1.5 s, and a reinstall from 0.66 s to 0.17 s. It is still behind bun, by 1.1 to 1.8 times there. It changes the `opal.lock` format; read **Breaking** before upgrading a project you share.
 
