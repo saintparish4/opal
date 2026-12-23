@@ -25,7 +25,7 @@ Supported platforms:
 |---|---|
 | Linux x64 | Supported. Prebuilt binary on every [GitHub Release](https://github.com/saintparish4/opal/releases). |
 | Linux arm64 | Supported. Prebuilt binary on every GitHub Release. |
-| macOS, Apple Silicon (arm64) | Supported. Prebuilt binary on every GitHub Release. |
+| macOS, Apple Silicon (arm64) | Supported. Prebuilt binary on every GitHub Release so far. GitHub is short of the machines that build it until about February 2027, so a release may go out without one; its notes then say so, and `install.sh` names the newest release that has it. |
 | macOS, Intel (x64) | Supported. Prebuilt binary on every GitHub Release. |
 | Windows, inside WSL2 | Works through the Linux binaries, because WSL2 reports itself as Linux. |
 | Windows, native | **Not supported.** `install.sh` stops on Windows. Native Windows is not built. |

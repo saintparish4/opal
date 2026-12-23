@@ -139,18 +139,8 @@ jobs:
           - asset: macos-x64
             os: macos-15-intel
             target: x86_64-apple-darwin
-          # Pinned to the release the x64 build uses, never macos-latest, for
-          # the reason the Linux targets pin theirs: a release shouldn't
-          # change builder because a label moved (macos-latest became macOS
-          # 26). The pin does not get a runner sooner. On 2026-12-22 GitHub
-          # was short of arm64 macOS runners of both images, and a build
-          # waiting for one is cancelled after fifteen minutes.
-          # rerun-unstarted.yml then reruns it, which keeps the builds that
-          # finished.
-          - asset: macos-arm64
-            os: macos-15
-            target: aarch64-apple-darwin
-    steps:
+    # The next job runs these same steps.
+    steps: &build-steps
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -213,6 +203,32 @@ jobs:
             ${{ env.BIN_NAME }}-${{ matrix.asset }}.tar.gz.sha256
           if-no-files-found: error
 
+  # The one target a release can go out without, and only for want of a
+  # machine: GitHub has been short of arm64 macOS runners since November 2026
+  # (actions/runner-images#15291). A build that gets none in fifteen minutes
+  # is cancelled unstarted, and rerun-unstarted.yml reruns it, which keeps
+  # the builds that finished. A published release can't be added to, so
+  # giving up means no such build of that version at all: it is only on the
+  # eighth attempt, about two hours in, that the release is published
+  # without it, with notes that say so. A build that starts and fails stops
+  # the release like any other. Put this target back in the matrix above
+  # when macOS runners start on time.
+  #
+  # Pinned to the release the x64 build uses, never macos-latest, for the
+  # reason the Linux targets pin theirs: a release shouldn't change builder
+  # because a label moved. The pin does not get a runner sooner.
+  build-apple-silicon:
+    name: Build (${{ matrix.asset }})
+    needs: notes
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - asset: macos-arm64
+            os: macos-15
+            target: aarch64-apple-darwin
+    steps: *build-steps
+
   # Signed build provenance for each archive: a Sigstore certificate, issued
   # to this workflow run, binding the archive's digest to this repository,
   # this workflow file, the tag and the commit. SHA256SUMS comes from the same
@@ -225,8 +241,17 @@ jobs:
   # attestation is a permanent public record, and a dry run publishes nothing.
   attest:
     name: Attest provenance
-    needs: build
-    if: github.event_name == 'push'
+    needs: [build, build-apple-silicon]
+    # Every build, or every one but Apple Silicon's once its attempts are
+    # spent (build-apple-silicon says why). The publish job needs this one,
+    # so this is what decides whether a release goes out.
+    if: >-
+      ${{ !cancelled()
+          && github.event_name == 'push'
+          && needs.build.result == 'success'
+          && (needs.build-apple-silicon.result == 'success'
+              || (needs.build-apple-silicon.result == 'cancelled'
+                  && fromJSON(github.run_attempt) >= 8)) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -250,23 +275,24 @@ jobs:
 
   release:
     name: Publish release
-    needs: [notes, build, attest]
-    # `attest` is skipped on a dry run, and a job whose need was skipped is
-    # skipped too unless it says otherwise, so this says when it runs: the
-    # notes and every build succeeded, and provenance was attested unless
-    # this is a dry run.
+    needs: [notes, build, build-apple-silicon, attest]
+    # A job whose need was skipped or cancelled is skipped too unless it says
+    # otherwise, so this says when it runs. For a tag: when `attest` did,
+    # which decides whether the builds there are will do. For a dry run,
+    # which attests nothing: when the builds in the matrix succeeded, and
+    # Apple Silicon's did or got no runner.
     #
-    # `!failure() && !cancelled()` let it run with a target missing. A build
+    # `!failure() && !cancelled()` let it run with any target missing. A build
     # GitHub cancels because no runner took it is not a failure, and the run
-    # itself is not cancelled. For v0.5.0-rc.1 that left three archives of
-    # four, and only the provenance check, with nothing to verify because
-    # `attest` had been skipped, stopped them being published.
+    # itself is not cancelled.
     if: >-
       ${{ !cancelled()
           && needs.notes.result == 'success'
           && needs.build.result == 'success'
           && (needs.attest.result == 'success'
-              || (github.event_name != 'push' && needs.attest.result == 'skipped')) }}
+              || (github.event_name != 'push'
+                  && (needs.build-apple-silicon.result == 'success'
+                      || needs.build-apple-silicon.result == 'cancelled'))) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -283,20 +309,43 @@ jobs:
         with:
           name: release-notes
 
-      # The job's condition already requires every build; this is the same
+      # The conditions above already require every build; this is the same
       # promise checked on what was actually downloaded, before anything is
-      # summed or published.
+      # summed or published. A release without Apple Silicon says so at the
+      # top of its notes, and names the newest release that has it: the one
+      # its users should stay on.
       - name: Every target is here
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APPLE_SILICON: ${{ needs.build-apple-silicon.result }}
         run: |
-          for asset in linux-x64 linux-arm64 macos-x64 macos-arm64; do
+          set -euo pipefail
+          targets=(linux-x64 linux-arm64 macos-x64)
+          if [ "$APPLE_SILICON" != cancelled ]; then
+            targets+=(macos-arm64)
+          fi
+          for asset in "${targets[@]}"; do
             if [ ! -f "dist/${BIN_NAME}-${asset}.tar.gz" ]; then
               echo "::error::no archive for ${asset}"
               exit 1
             fi
           done
+          if [ "$APPLE_SILICON" = cancelled ]; then
+            last="$(gh api "repos/$GH_REPO/releases?per_page=50" --jq \
+              "[.[] | select((.prerelease or .draft) | not) | select(any(.assets[]; .name == \"${BIN_NAME}-macos-arm64.tar.gz\"))][0].tag_name")"
+            {
+              echo "> **There is no Apple Silicon (macOS arm64) build of this release.** GitHub was short of the machines that build it. On an Apple Silicon Mac, stay on ${last}: \`curl -fsSL https://opalx.dev/install.sh | OPAL_VERSION=${last} bash\`. A later release will have the build. Linux and Intel Macs are not affected."
+              echo
+              cat notes.md
+            } > notes.with-gap.md
+            mv notes.with-gap.md notes.md
+            head -1 notes.md | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
-      # One SHA256SUMS across all four artifacts from this one matrix run —
-      # never a partial release, and never checksums assembled by hand.
+      # One SHA256SUMS across the archives of this one run, never checksums
+      # assembled by hand. install.sh and `opal upgrade` read it first, and
+      # say so when their platform isn't in it.
       - name: Build combined checksum file
         run: cat dist/*.sha256 > dist/SHA256SUMS
 

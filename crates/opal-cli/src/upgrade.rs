@@ -103,8 +103,10 @@ pub enum UpgradeError {
     NoSuchRelease(Version),
     #[error("couldn't read the latest release's version from {0}")]
     NoLatestVersion(String),
-    #[error("{asset} isn't listed in the release's SHA256SUMS; nothing was changed")]
-    NotListed { asset: String },
+    #[error(
+        "opal {version} has no build for {platform}; nothing was changed. Its notes may say why: https://github.com/{REPO}/releases/tag/v{version}"
+    )]
+    NotBuilt { version: Version, platform: String },
     #[error(
         "checksum mismatch for {asset}: expected {expected}, got {actual}; nothing was changed"
     )]
@@ -164,8 +166,14 @@ pub fn upgrade(
     let release = format!("{}/v{target}", releases.download);
     say(&format!("downloading opal {target} for {platform}"));
     let sums = download(transport, &format!("{release}/SHA256SUMS"), &target)?;
+    // Before the archive is asked for: a release can lack a platform, and a
+    // 404 for its archive would read as there being no such release.
+    let expected = listed(&asset, &sums).ok_or_else(|| UpgradeError::NotBuilt {
+        version: target.clone(),
+        platform: platform.clone(),
+    })?;
     let archive = download(transport, &format!("{release}/{asset}"), &target)?;
-    verify(&asset, &sums, &archive)?;
+    verify(&asset, expected, &archive)?;
     say("checksum verified");
     let binary = extract(&asset, &archive)?;
     replace(executable, &binary, &target)?;
@@ -250,20 +258,18 @@ fn download(
     })
 }
 
-/// Checks `archive` against its line in `SHA256SUMS` (`shasum -a 256` output).
-fn verify(asset: &str, sums: &[u8], archive: &[u8]) -> Result<(), UpgradeError> {
-    let expected = String::from_utf8_lossy(sums)
-        .lines()
-        .find_map(|line| {
-            let mut fields = line.split_whitespace();
-            let hash = fields.next()?;
-            // shasum marks binary mode with a leading `*` on the name.
-            let name = fields.next()?.trim_start_matches('*');
-            (name == asset).then(|| hash.to_ascii_lowercase())
-        })
-        .ok_or_else(|| UpgradeError::NotListed {
-            asset: asset.to_string(),
-        })?;
+/// The checksum `SHA256SUMS` (`shasum -a 256` output) gives for `asset`.
+fn listed(asset: &str, sums: &[u8]) -> Option<String> {
+    String::from_utf8_lossy(sums).lines().find_map(|line| {
+        let mut fields = line.split_whitespace();
+        let hash = fields.next()?;
+        // shasum marks binary mode with a leading `*` on the name.
+        let name = fields.next()?.trim_start_matches('*');
+        (name == asset).then(|| hash.to_ascii_lowercase())
+    })
+}
+
+fn verify(asset: &str, expected: String, archive: &[u8]) -> Result<(), UpgradeError> {
     let actual = hex(&Sha256::digest(archive));
     if actual == expected {
         Ok(())
@@ -664,6 +670,28 @@ mod tests {
             fixture.run(Some("9.9.9"), "0.3.1"),
             Err(UpgradeError::NoSuchRelease(_))
         ));
+        assert!(fixture.installed().contains("opal 0.3.1"));
+    }
+
+    /// A release can go out without a platform (release.yml's
+    /// build-apple-silicon). Its archive is a 404, as a release that never
+    /// was is, and only one of the two has a SHA256SUMS.
+    #[test]
+    fn test_a_release_without_this_platform_says_so() {
+        let fixture = Fixture::new("0.3.1");
+        fixture.latest("v0.4.0").release("v0.4.0", "0.4.0", false);
+        let release = fixture.base.join("download/v0.4.0");
+        fs::remove_file(release.join(ASSET)).expect("remove the archive");
+        fs::write(
+            release.join("SHA256SUMS"),
+            format!("{}  opal-other-platform.tar.gz\n", "0".repeat(64)),
+        )
+        .expect("sums");
+
+        let error = fixture.run(None, "0.3.1").unwrap_err();
+
+        assert!(matches!(error, UpgradeError::NotBuilt { .. }), "{error}");
+        assert!(error.to_string().contains("opal 0.4.0 has no build for"));
         assert!(fixture.installed().contains("opal 0.3.1"));
     }
 

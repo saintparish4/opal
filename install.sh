@@ -55,6 +55,21 @@ release_url() {
   fi
 }
 
+# A release can go out without a platform: Apple Silicon's build waits on
+# machines GitHub has been short of. Names the newest release that has one,
+# read from the archive's URL in GitHub's list, where a pre-release's tag has
+# a hyphen.
+die_not_built() {
+  local asset="$1" archive="$2" last
+  last="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=50" 2>/dev/null |
+    grep -o "/releases/download/v[0-9.]*/${archive}\"" | sed -n '1s|.*/\(v[0-9.]*\)/.*|\1|p' || true)"
+  if [ -n "$last" ]; then
+    die "this release (${VERSION}) has no build for ${asset}. The newest that does is ${last}:
+  curl -fsSL https://opalx.dev/install.sh | OPAL_VERSION=${last} bash"
+  fi
+  die "this release (${VERSION}) has no build for ${asset}. See https://github.com/${REPO}/releases for one that does"
+}
+
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" | awk '{print $1}'
@@ -130,13 +145,14 @@ main() {
   trap 'rm -rf "$tmp" "$staged"' EXIT
 
   log "downloading ${archive} (${VERSION})"
-  curl -fsSL "$(release_url "$archive")" -o "$tmp/$archive" ||
-    die "download failed — is ${VERSION} a real release? https://github.com/${REPO}/releases"
   curl -fsSL "$(release_url "SHA256SUMS")" -o "$tmp/SHA256SUMS" ||
-    die "failed to download SHA256SUMS"
-
-  expected="$(grep -F "  ${archive}" "$tmp/SHA256SUMS" | awk '{print $1}')"
-  [ -n "$expected" ] || die "${archive} is not listed in SHA256SUMS"
+    die "download failed — is ${VERSION} a real release? https://github.com/${REPO}/releases"
+  # `|| true`: a platform that isn't listed is no match, which is an answer
+  # and not a failure for `set -e` to stop at.
+  expected="$(grep -F "  ${archive}" "$tmp/SHA256SUMS" | awk '{print $1}' || true)"
+  [ -n "$expected" ] || die_not_built "$asset" "$archive"
+  curl -fsSL "$(release_url "$archive")" -o "$tmp/$archive" ||
+    die "downloading ${archive} failed"
   actual="$(sha256_of "$tmp/$archive")"
   [ "$expected" = "$actual" ] ||
     die "checksum mismatch for ${archive}: expected ${expected}, got ${actual}"

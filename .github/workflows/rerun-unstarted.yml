@@ -41,7 +41,9 @@ jobs:
           WORKFLOW: ${{ github.event.workflow_run.name }}
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           EVENT: ${{ github.event.workflow_run.event }}
-          # At a quarter of an hour each, about two hours.
+          # At a quarter of an hour each, about two hours. release.yml
+          # publishes without Apple Silicon on its eighth attempt, so a
+          # lower number here would leave such a release unpublished.
           MAX_ATTEMPTS: "8"
         run: |
           set -euo pipefail
@@ -51,7 +53,11 @@ jobs:
           }
 
           unstarted=0
+          published=no
           while IFS=$'\t' read -r id conclusion steps name; do
+            if [ "$name" = "Publish release" ] && [ "$conclusion" = success ]; then
+              published=yes
+            fi
             case "$conclusion" in
               success | skipped | neutral) continue ;;
             esac
@@ -70,6 +76,9 @@ jobs:
           done < <(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
             --jq '.jobs[] | [.id, .conclusion, (.steps | length), .name] | @tsv')
 
+          if [ "$published" = yes ]; then
+            leave "the release is published, and can't be added to"
+          fi
           if [ "$unstarted" = 0 ]; then
             leave "no job was waiting for a runner"
           fi
