@@ -6,11 +6,27 @@ Opal is pre-1.0, so a release can change behaviour you depend on. Anything that 
 
 ## [Unreleased]
 
+A release about how long `opal install` takes. For a Next.js app on a cloud machine with a slow disk, against 0.5.0 on the same machine: a first install went from 10.5 s to 2.3 s, a CI install from 7.2 s to 1.5 s, and a reinstall from 0.66 s to 0.17 s. It is still behind bun, by 1.1 to 1.8 times there. It changes the `opal.lock` format; read **Breaking** before upgrading a project you share.
+
+### Breaking
+
+- **`opal.lock` is now version 4**, which records the C library (`libc`) each package is built for, beside its `os` and `cpu`. No lockfile written by 0.5.0 is refused. `opal install --frozen-lockfile` installs from one as 0.5.0 did and leaves it alone. The next plain `opal install` writes the new version and changes nothing else in it: commit that. Opal 0.5.0 and earlier refuse a version 4 lockfile, so upgrade everyone who shares one together.
+
+### Added
+
+- **Only the builds for your C library are installed.** A native package publishes one Linux build for glibc and one for musl, and opal installed both. On a Next.js app that was six packages and 129 MB more than npm, pnpm and bun install. Which one a machine has is what Node's own report says, then what `ldd` says, then whether there is a musl loader. A required package that is only built for the other one is an error, as in npm.
+
 ### Changed
 
-- **First installs and CI installs no longer wait on the disk for every file.** Each file stored was synced to disk, read back, and had its folder synced after it: 44,000 syncs for a Next.js app. A package's files are now written together and made durable by one sync, which packages finishing together share. On a cloud machine with a slow disk, a Next.js CI install went from 20.0 s to 5.0 s and a first install from 30.9 s to 17.2 s. On a laptop, where the network is most of the time, they went from 20.1 s to 17.2 s and from 27.9 s to 23.4 s. With 150 ms added to every trip to the registry, a first install on that laptop went from 32.0 s to 24.8 s. ([#33](https://github.com/saintparish4/opal/issues/33))
+- **First installs no longer wait for the slowest answer at each level of the tree.** A package's dependencies are looked up the moment its metadata arrives, and packages start downloading while the rest is still being resolved. The versions chosen are the same.
+- **Packages are stored while others download**, by threads of their own, and one of 2 MB or more is unpacked while it arrives. None of its files enter the store before all of it has been checked.
+- **Reinstalls no longer read 190 MB of metadata.** `opal install` parsed the registry's JSON for every package to find out which are deprecated. Cached metadata now has a small index in front of it, which is all that is read.
+- **Large packages are linked by several threads.** `next` alone is 9,700 of the 21,500 files in a Next.js app.
+- **First installs and CI installs no longer wait on the disk for every file.** Each file stored was synced to disk, read back, and had its folder synced after it: 44,000 syncs for a Next.js app. A package's files are now written together and made durable by one sync, which packages finishing together share. ([#33](https://github.com/saintparish4/opal/issues/33))
 - **The store's promise is written down, and is slightly smaller.** A file in the store is whole whatever happens to the machine, a power cut included, as before. The last packages stored before a power cut may be missing afterwards, and are downloaded again.
-- **64 requests to the registry at a time**, up from 16, as many as bun and pnpm use. It matters most far from the registry. How many packages are unpacked at once is limited separately, to one per core. Peak memory of a Next.js CI install rose by about 45 MB.
+- **The store has one level of folders instead of two.** It made 16,500 folders for the files of a Next.js app. What an earlier version stored is still used. An earlier version doesn't see what this one stores, and downloads it again.
+- **64 requests to the registry at a time**, up from 16, as many as bun and pnpm use, and the registry's address is looked up once instead of before every request.
+- **The download is a third smaller.** The binary has no symbol table, and each release also has an `.tar.xz`, which `install.sh` uses where there is `xz`. `opal upgrade` still uses the `.tar.gz`.
 
 ### Fixed
 

@@ -12,6 +12,7 @@ Opal against npm, pnpm, yarn, and bun, each installing the same `package.json`. 
 - [Reproducing](#reproducing)
 - [The kill test](#the-kill-test)
 - [Syncing the store: before and after](#syncing-the-store-before-and-after)
+- [Installing with 0.6.0](#installing-with-060)
 - [Concurrent installs on one store](#concurrent-installs-on-one-store)
 - [The internal install benchmark](#the-internal-install-benchmark)
   - [Scaling: package count and peak memory](#scaling-package-count-and-peak-memory)
@@ -426,7 +427,20 @@ A kill that arrives after the install has exited tested nothing, so kills are co
 
 What it doesn't cover: a kill of the machine and not the process (power loss, where what reached the disk depends on fsync), a full disk, and two installs racing. The reference and the trials resolve minutes apart against a registry that can publish in between; a release inside a floating range would show up as a lockfile difference and is reported as a failed trial, not explained away.
 
-### Results: 2026-12-23, the 0.6.0 install path
+### Results: 2026-12-23, 0.6.0 with everything in it
+
+On the pod described under [Installing with 0.6.0](#installing-with-060), with a local release build of `1caf7cb`. Every trial converged.
+
+| Project | Trials converged | Kills | Interrupted a running install | Resolving | Fetching | Linking | After it exited |
+|---|---|---|---|---|---|---|---|
+| express (65 packages, clean install 0.9s) | 60 of 60 | 119 | 70 | 56 | 13 | 1 | 49 |
+| Next.js (367 packages, clean install 2.6s) | 40 of 40 | 74 | 45 | 28 | 14 | 3 | 29 |
+
+Raw results: [`results/kill-express-20261223-202421.json`](./results/kill-express-20261223-202421.json), [`results/kill-next-20261223-202826.json`](./results/kill-next-20261223-202826.json).
+
+That is 115 kills that interrupted a running install, and a clean tree after every one: 514 with every run below. "Resolving" now means more than it did, because packages are downloaded and stored before there is an `opal.lock`: a kill counted there can have landed in any of the three.
+
+### Results: 2026-12-23, one sync per batch
 
 The same pod and the same day as the run below, with a local release build of the change described under [Syncing the store](#syncing-the-store-before-and-after). Every trial converged.
 
@@ -535,6 +549,65 @@ Up to 0.5.0, storing a file synced it, read it back, and synced its folder: 44,0
 - **The result is the same.** `node_modules` was identical file for file, the lockfile too, and `opal cache verify` found nothing wrong.
 
 The added latency is a TCP relay that holds each direction's bytes back and limits nothing else. These timings were read from what `opal install` prints, so there are no raw sample files for them.
+
+## Installing with 0.6.0
+
+What came after [syncing the store](#syncing-the-store-before-and-after): a package's dependencies are looked up the moment its metadata arrives, packages are downloaded while the rest is resolved and stored while others download, a reinstall reads an index instead of 190 MB of JSON, and only the builds for the machine's own C library are installed.
+
+Measured 2026-12-23 with a local release build of `16f58cb`, which still calls itself 0.5.0, on a Runpod cpu5c pod (8 vCPU, EUR-IS-1), a shared host. It is not the pod of the section above: 0.5.0 takes 7.2s for a ci install here and took 20.0s there, so compare within a table and not across.
+
+**Next.js 16.3.2, against 0.5.0.** Taking turns, five rounds, median with min–max. The middle column is the build of the section above.
+
+| Scenario | 0.5.0 | One sync per batch | `16f58cb` |
+|---|---|---|---|
+| cold | 10.53s (10.01–10.93) | 5.46s (4.44–6.34) | 2.33s (2.14–4.12) |
+| ci | 7.18s (6.92–7.46) | 2.59s (2.39–3.40) | 1.52s (1.40–3.61) |
+| warm | 660ms (640–680) | 700ms (670–800) | 170ms (150–200) |
+
+**Next.js 16.3.2, against the others**, with [`compare-pms.py`](./compare-pms.py), five rounds, every run passed. npm is the one that comes with Node 24.19.0.
+
+| Tool | cold | ci | warm | ci-cached | noop | add | Packages |
+|---|---|---|---|---|---|---|---|
+| opal `16f58cb` | 2.20s (2.11s–3.38s) | 1.88s (1.45s–2.32s) | 191ms (161ms–245ms) | 218ms (174ms–280ms) | 78ms (59ms–101ms) | 312ms (306ms–1.57s) | 373 |
+| npm 11.17.0 | 19.76s (15.21s–40.64s) | 3.98s (3.74s–4.13s) | 2.58s (2.51s–2.62s) | 2.53s (2.52s–2.60s) | 280ms (264ms–285ms) | 537ms (528ms–608ms) | 367–368 |
+| pnpm 12.30.1 | 2.55s (2.25s–2.95s) | 1.81s (1.73s–2.02s) | 249ms (219ms–269ms) | 250ms (200ms–285ms) | 15ms (15ms–16ms) | 442ms (415ms–2.17s) | 362 |
+| bun 1.5.0 | 1.99s (1.76s–2.10s) | 1.04s (943ms–1.16s) | 139ms (134ms–177ms) | 147ms (144ms–158ms) | 10ms (10ms–10ms) | 233ms (228ms–355ms) | 365 |
+
+| Tool | node_modules | Cache | One project, with its cache | A second copy adds |
+|---|---|---|---|---|
+| opal `16f58cb` | 453.3 MB | 457.6 MB | 462.6 MB | 5.0 MB |
+| npm 11.17.0 | 464.5 MB | 108.0 MB | 572.4 MB | 464.5 MB |
+| pnpm 12.30.1 | 450.7 MB | 598.9 MB | 602.6 MB | 3.6 MB |
+| bun 1.5.0 | 463.0 MB | 463.0 MB | 465.6 MB | 2.6 MB |
+
+**express**, the same way.
+
+| Tool | cold | ci | warm | ci-cached | noop | add |
+|---|---|---|---|---|---|---|
+| opal `16f58cb` | 971ms (846ms–1.71s) | 296ms (285ms–317ms) | 22ms (21ms–31ms) | 31ms (21ms–32ms) | 26ms (10ms–41ms) | 249ms (238ms–759ms) |
+| npm 11.17.0 | 1.97s (1.81s–2.42s) | 660ms (650ms–715ms) | 264ms (258ms–264ms) | 254ms (244ms–264ms) | 172ms (163ms–604ms) | 441ms (426ms–533ms) |
+| pnpm 12.30.1 | 785ms (758ms–1.43s) | 680ms (478ms–755ms) | 38ms (31ms–51ms) | 51ms (41ms–58ms) | 16ms (10ms–16ms) | 375ms (365ms–512ms) |
+| bun 1.5.0 | 749ms (608ms–1.10s) | 274ms (263ms–375ms) | 10ms (10ms–13ms) | 10ms (10ms–11ms) | 5ms (5ms–5ms) | 233ms (223ms–334ms) |
+
+Raw samples: [`results/next-20261223-204534.json`](./results/next-20261223-204534.json), [`results/express-20261223-204039.json`](./results/express-20261223-204039.json).
+
+**Against bun where the disk costs nothing.** Project and cache in memory (`/dev/shm`), seven rounds. The React project is what `create-vite` writes for its `react` template. This table and the one against 0.5.0 were timed with GNU time by a script on the pod, and have no raw sample files.
+
+| Project | Where | Scenario | opal `16f58cb` | bun 1.5.0 | opal ÷ bun |
+|---|---|---|---|---|---|
+| Next.js | memory | cold | 1.66s (1.60–1.73) | 1.62s (1.56–1.69) | 1.0 |
+| | | ci | 0.96s (0.94–0.97) | 0.80s (0.76–0.85) | 1.2 |
+| | | warm | 80ms (70–100) | 60ms (50–70) | 1.3 |
+| Vite React | pod disk | cold | 1.36s (1.27–2.39) | 1.19s (1.07–1.42) | 1.1 |
+| | | ci | 0.59s (0.57–0.59) | 0.54s (0.54–0.73) | 1.1 |
+| | memory | cold | 1.30s (1.20–1.41) | 1.19s (1.12–1.37) | 1.1 |
+
+- **bun is still ahead** in every Next.js scenario: by 1.1× on a first install, 1.4× on a reinstall and 1.8× on a ci install. In memory the ci install is 1.2×, so most of that last gap is what waiting for the disk costs, which bun doesn't do: a file opal has stored is on the disk before it is trusted.
+- **A no-op is where opal is furthest behind:** 78ms, against 10ms for bun and 15ms for pnpm. It checks every file of every package in the store before saying there is nothing to do, and asks Node which C library it has. How much each costs hasn't been measured.
+- **`add` with no metadata cached** is the slow round in its range, 1.57s. It was 10.07s for 0.5.0 on the laptop.
+- **Memory didn't improve.** A first install of the Next.js app peaks at about 620 MB, against 205 MB for bun: every package's metadata is held while resolving.
+
+**The harness changed on this day**, and reinstalls timed before it are a little unfair to opal. It made `node_modules` writable before deleting it, files included. They are hardlinks into opal's store, so every object there had been changed as far as opal could tell, and was hashed again: 0.41s to 0.95s for the warm install above, instead of 0.16s to 0.25s.
 
 ## Concurrent installs on one store
 
