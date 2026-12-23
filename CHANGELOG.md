@@ -4,6 +4,19 @@ What changed in each Opal release, newest first.
 
 Opal is pre-1.0, so a release can change behaviour you depend on. Anything that does is under **Breaking**, and every release says whether it changes the `opal.lock` format. Dates are when the release was published. The numbers are measurements made at the time on one machine, and they compare a release with the one before it. Opal against npm, pnpm, yarn, and bun is in [benchmarks/BENCHMARKS.md](./benchmarks/BENCHMARKS.md).
 
+## [Unreleased]
+
+### Changed
+
+- **First installs and CI installs no longer wait on the disk for every file.** Each file stored was synced to disk, read back, and had its folder synced after it: 44,000 syncs for a Next.js app. A package's files are now written together and made durable by one sync, which packages finishing together share. On a cloud machine with a slow disk, a Next.js CI install went from 20.0 s to 5.0 s and a first install from 30.9 s to 17.2 s. On a laptop, where the network is most of the time, they went from 20.1 s to 17.2 s and from 27.9 s to 23.4 s. With 150 ms added to every trip to the registry, a first install on that laptop went from 32.0 s to 24.8 s. ([#33](https://github.com/saintparish4/opal/issues/33))
+- **The store's promise is written down, and is slightly smaller.** A file in the store is whole whatever happens to the machine, a power cut included, as before. The last packages stored before a power cut may be missing afterwards, and are downloaded again.
+- **64 requests to the registry at a time**, up from 16, as many as bun and pnpm use. It matters most far from the registry. How many packages are unpacked at once is limited separately, to one per core. Peak memory of a Next.js CI install rose by about 45 MB.
+
+### Fixed
+
+- A damaged entry in the package metadata cache is noticed and fetched again. It used to fail every `opal add` that needed the package until the cache was deleted. Entries written by earlier versions are fetched again once.
+- What a killed install was in the middle of storing is removed by the next install, instead of staying in the cache until `opal cache gc`.
+
 ## [0.5.0] (2026-12-23)
 
 Opal runs JavaScript and TypeScript files, runs Jest and Vitest suites, and bundles. None of that is new to the binary: 0.4.2 and 0.4.3 were built from `master` to carry their security fixes, so they contain it, and their notes described only the fixes. This is the release that describes the rest, and it adds the checks that hold it in place: a CI gate on Node's own tests, the type stripper held to Node's on test262, and a recorded baseline for each performance budget. It also fixes two bugs that 0.4.3 has: `opal build` left out code that packages such as gsap and three.js need, and `opal x` kept options meant for the command it runs. No `opal.lock` format change.
