@@ -697,6 +697,11 @@ footer .label { color: #b9b9b5; margin: 0 0 6px; }
   .menu-button, .search-icon { display: inline-flex; }
   .nav-end .btn { margin-right: 8px; }
 }
+/* The menu button was partly off the screen at 390px, an iPhone's width. */
+@media (max-width: 420px) {
+  .nav-row { gap: 8px; }
+  .logo img { height: 34px; }
+}
 @media (max-width: 960px) {
   .release { padding-block: 64px; gap: 40px; }
   .closing-grid { grid-template-columns: minmax(0, 1fr); align-items: start; }

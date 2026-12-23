@@ -3,22 +3,22 @@ import Base from "../layouts/Base.astro";
 ---
 <Base
   title="Opal — a JavaScript toolkit built on one module graph"
-  description="Opal is an all-in-one toolkit for JavaScript and TypeScript, shipped as one binary. Its package manager works today: npm-compatible installs from a shared content-addressed store, crash-safe by design."
+  description="Opal is an all-in-one toolkit for JavaScript and TypeScript, shipped as one binary: npm-compatible installs from a shared, crash-safe store, and an early runtime, test runner and bundler."
   ogTitle="Opal"
-  ogDescription="An all-in-one JavaScript toolkit built on one module graph. The package manager works today."
+  ogDescription="A package manager, runtime, test runner and bundler for JavaScript, in one binary."
 >
-  <a slot="banner" class="banner" href="/blog/opal-v0.4.3/">Opal v0.4.3 is a security release <span>— upgrade from every earlier version →</span></a>
+  <a slot="banner" class="banner" href="/blog/opal-v0.5.0/">Opal v0.5.0 runs, tests and bundles <span>— as well as installs →</span></a>
 
   <main id="main">
     <!-- ───────── hero ───────── -->
     <section class="wrap hero" id="top">
       <div class="hero-copy">
-        <a class="pill" href="https://github.com/saintparish4/opal/releases/tag/v0.4.3"><b>Beta</b> <span>Opal v0.4.3 released →</span></a>
+        <a class="pill" href="https://github.com/saintparish4/opal/releases/tag/v0.5.0"><b>Beta</b> <span>Opal v0.5.0 released →</span></a>
         <h1>Opal is a <em>crash&#8209;safe</em> JavaScript toolkit. One graph.</h1>
-        <p class="lede">A package manager today, with a runtime, bundler and test runner planned, in a single binary. Use <a href="#minute"><code>opal install</code></a> in an existing Node.js project: it installs what npm would, from one store shared by every project.</p>
+        <p class="lede">A package manager, with an early runtime, test runner and bundler, in a single binary. Use <a href="#minute"><code>opal install</code></a> in an existing Node.js project: it installs what npm would, from one store shared by every project.</p>
 
         <div id="install">
-          <p class="label">Install Opal v0.4.3</p>
+          <p class="label">Install Opal v0.5.0</p>
           <div class="slab">
             <code id="install-command">curl -fsSL https://opalx.dev/install.sh | bash</code>
             <button class="copy" data-copy="install-command" aria-label="Copy the install command" title="Copy">
@@ -79,7 +79,7 @@ import Base from "../layouts/Base.astro";
     <!-- ───────── four tools ───────── -->
     <section class="wrap block" id="tools">
       <div class="block-head split">
-        <h2>Four tools, one graph.<br><span>One works today.</span></h2>
+        <h2>Four tools, one binary.<br><span>One is ready for daily use.</span></h2>
         <p class="aside"><code>opal install</code> drops into an existing Node.js project. No runtime switch required.</p>
       </div>
       <div class="tools">
@@ -91,25 +91,25 @@ import Base from "../layouts/Base.astro";
           <code class="cli">$ opal install</code>
         </article>
         <article class="tool">
-          <span class="sticker">Planned</span>
+          <span class="sticker">Early</span>
           <h3>Runtime</h3>
-          <p class="replaces">will replace <span>node</span></p>
-          <p>JavaScript and TypeScript on V8, loading modules through the same resolver the package manager uses.</p>
-          <code class="cli off">opal run · not built yet</code>
+          <p class="replaces">behaves like <span>node</span></p>
+          <p>Runs package scripts, and JavaScript and TypeScript files on V8 the way Node 24 does. No servers yet: <code>http</code>, <code>crypto</code> and <code>child_process</code> aren't built.</p>
+          <code class="cli">$ opal run app.ts</code>
         </article>
         <article class="tool">
-          <span class="sticker">Planned</span>
+          <span class="sticker">Early</span>
           <h3>Bundler</h3>
-          <p class="replaces">will replace <span>esbuild</span> · <span>webpack</span></p>
-          <p>Tree-shaking and minification over the shared graph, with outputs cached by the hash of their inputs.</p>
-          <code class="cli off">opal build · not built yet</code>
+          <p class="replaces">checked against <span>esbuild</span> · <span>rollup</span></p>
+          <p>One ES module that behaves exactly like the unbundled program, or a refusal that says why. No minifying, code splitting or plugins.</p>
+          <code class="cli">$ opal build src/main.ts</code>
         </article>
         <article class="tool">
-          <span class="sticker">Planned</span>
+          <span class="sticker">Early</span>
           <h3>Test runner</h3>
-          <p class="replaces">will replace <span>jest</span> · <span>vitest</span></p>
-          <p>Test discovery through the shared graph, with assertions and a reporter, running on Opal's own runtime.</p>
-          <code class="cli off">opal test · not built yet</code>
+          <p class="replaces">runs suites for <span>jest</span> · <span>vitest</span></p>
+          <p>Runs an existing suite with its snapshots, mocks and watch mode, in Node workers, so it needs Node installed. No fake timers yet.</p>
+          <code class="cli">$ opal test</code>
         </article>
       </div>
     </section>
@@ -163,22 +163,22 @@ import Base from "../layouts/Base.astro";
     <!-- ───────── latest release ───────── -->
     <section class="wrap block release" id="release">
       <div>
-        <p class="label"><b class="version">v0.4.3</b> Latest release · November 2026</p>
-        <h2>A security release. Upgrade from every earlier version.</h2>
-        <p class="lede">v0.4.3 stops an <code>opal.lock</code> from choosing where a tarball comes from: an edited line could install any bytes as any package, under <code>--frozen-lockfile</code> too. It also checks the shared store before linking from it, downloads over <code>https://</code> only, and signs each release archive's build provenance.</p>
+        <p class="label"><b class="version">v0.5.0</b> Latest release · December 2026</p>
+        <h2>Opal runs, tests and bundles.</h2>
+        <p class="lede">v0.5.0 adds three early tools to the package manager: <code>opal run</code>, <code>opal test</code> and <code>opal build</code>. It also fixes bundles that included packages such as gsap or three.js: if you built one with an earlier version, rebuild it.</p>
         <div class="actions">
-          <a class="btn" href="/blog/opal-v0.4.3/">Read the release notes →</a>
+          <a class="btn" href="/blog/opal-v0.5.0/">Read the release notes →</a>
           <code class="cli-pill">opal upgrade</code>
         </div>
       </div>
       <div>
         <ul class="notes">
-          <li><a href="/blog/opal-v0.4.3/#security"><span>An <code>opal.lock</code> line can no longer choose where a tarball comes from</span></a></li>
-          <li><a href="/blog/opal-v0.4.3/#security"><span>The shared store is checked before a package is linked from it</span></a></li>
-          <li><a href="/blog/opal-v0.4.3/#security"><span>Downloads over <code>https://</code> only, with a ceiling on every response</span></a></li>
-          <li><a href="/blog/opal-v0.4.3/#security"><span><code>opal x</code> asks before installing a package to run it</span></a></li>
-          <li><a href="/blog/opal-v0.4.3/#security"><span>Release archives carry signed build provenance</span></a></li>
-          <li><a href="/blog/opal-v0.4.3/#breaking"><span>Breaking: an <code>http://</code> registry is refused</span></a></li>
+          <li><a href="/blog/opal-v0.5.0/#run"><span><code>opal run</code> runs scripts, and JavaScript and TypeScript files</span></a></li>
+          <li><a href="/blog/opal-v0.5.0/#test"><span><code>opal test</code> runs Jest and Vitest suites</span></a></li>
+          <li><a href="/blog/opal-v0.5.0/#build"><span><code>opal build</code> bundles for Node and browsers</span></a></li>
+          <li><a href="/blog/opal-v0.5.0/#fixed"><span>Fixed: bundles that dropped code gsap and three.js need</span></a></li>
+          <li><a href="/blog/opal-v0.5.0/#security"><span>Three advisories in the JSON parser cleared</span></a></li>
+          <li><a href="/blog/opal-v0.5.0/#breaking"><span>Breaking: <code>opal x</code> passes on every option after the package</span></a></li>
         </ul>
         <a class="all-releases" href="/blog/">All releases →</a>
       </div>
@@ -242,8 +242,10 @@ import Base from "../layouts/Base.astro";
       <ul class="limits">
         <li><strong>Install scripts don't run.</strong> Packages that ship prebuilt binaries work. A package that compiles with <code>node-gyp</code> installs but isn't built, and <code>opal install</code> names it every time.</li>
         <li><strong>Peer dependencies aren't installed.</strong> They are recorded, not added to the tree the way npm 7 and later add them.</li>
-        <li><strong><code>git:</code> and <code>file:</code> dependencies are refused.</strong> Dependencies come from a registry only. Both are planned for v0.5.0.</li>
-        <li><strong>No <code>update</code> yet.</strong> <code>opal add</code> and <code>opal remove</code> change one dependency and keep the rest of the lockfile where it is; delete <code>opal.lock</code> to re-resolve everything. <code>--peer</code>, <code>--global</code>, and adding to a folder with no <code>package.json</code> are planned for v0.5.0. Commands that aren't built aren't in the binary.</li>
+        <li><strong><code>git:</code> and <code>file:</code> dependencies are refused.</strong> Dependencies come from a registry only.</li>
+        <li><strong>No <code>update</code> yet.</strong> <code>opal add</code> and <code>opal remove</code> change one dependency and keep the rest of the lockfile where it is; delete <code>opal.lock</code> to re-resolve everything. <code>--peer</code>, <code>--global</code>, and adding to a folder with no <code>package.json</code> aren't supported. Commands that aren't built aren't in the binary.</li>
+        <li><strong><code>opal run</code> can't run a server.</strong> <code>http</code>, <code>net</code>, <code>crypto</code>, <code>child_process</code> and <code>url</code> aren't built, and a file that needs one fails with an error that says so. Your <code>package.json</code> scripts run on Node, as before.</li>
+        <li><strong><code>opal test</code> doesn't run every suite.</strong> There are no fake timers or custom environments. On hono's suite it passes 3,500 of the 5,713 tests that Vitest passes.</li>
         <li><strong>CI installs of a large app are slower than npm's.</strong> With a lockfile and an empty cache, a Next.js install is 1.3–1.4× slower than npm. Packages download 16 at a time, and the download is still nearly all of that install.</li>
         <li><strong><code>opal add</code> with nothing cached asks the registry about every package.</strong> On a Next.js app that takes 5–7s, as on a machine that installed from a lockfile. With metadata cached, however old, an add takes about half a second.</li>
       </ul>

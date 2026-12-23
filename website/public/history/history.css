@@ -339,6 +339,8 @@
 .face.back .page::after { background: linear-gradient(270deg, rgb(70 42 14 / 0.3), rgb(70 42 14 / 0.08) 4%, transparent 11%); }
 .page-inner { position: relative; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
 .page-inner > * { flex: none; }
+/* One paragraph longer than a page: it scrolls rather than losing its end. */
+.page.overfull .page-inner { overflow-y: auto; }
 .runhead, .folio {
   position: absolute;
   left: 9.5%;

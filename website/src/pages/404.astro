@@ -18,12 +18,10 @@ import Base from "../layouts/Base.astro";
   <script slot="scripts" is:inline>
     // A link to a page that isn't written yet says which one it was.
     const missing = new URLSearchParams(location.search).get("missing");
-    const planned = ["Runtime", "Test runner", "Bundler"];
     if (missing) {
       document.getElementById("missing-title").textContent = `${missing}: not here yet.`;
-      document.getElementById("missing-note").textContent = planned.includes(missing)
-        ? `Opal's ${missing.toLowerCase()} is planned and not built. The package manager is the one tool that works today.`
-        : "There's a place for this in the footer, and nothing behind it yet. Opal's site is one page and a blog so far.";
+      document.getElementById("missing-note").textContent =
+        "There's a place for this in the footer, and nothing behind it yet. Opal's site is one page and a blog so far.";
     }
   </script>
 </Base>

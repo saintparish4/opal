@@ -153,7 +153,7 @@
     // right. A chapter too long for one page starts under its plate. The
     // plate is kept large if a slightly smaller type allows it; failing that
     // it gives up room down to its least size, and only then does the type
-    // shrink further.
+    // shrink further. A chapter too long even so runs on past the spread.
     function spread(chapter, n) {
       const list = units(chapter);
       const attempt = (fit, k) => {
@@ -200,12 +200,7 @@
           chosen = made || chosen;
         }
       }
-      if (!chosen.ok) {
-        // Nothing fits even at the smallest type: let the pages scroll rather
-        // than lose text.
-        chosen.left.page.classList.add("overfull");
-        chosen.right.page.classList.add("overfull");
-      }
+      if (!chosen.ok) return runOn(chapter, n, ["back", "front"], 0.85);
       // With text under it, the plate takes only the height its drawing
       // needs, so the page's spare room falls at its foot.
       room.replaceChildren(chosen.left.page);
@@ -221,15 +216,17 @@
       return [chosen.left.page, chosen.right.page];
     }
 
-    // On a phone: the heading and plate open the chapter, and the text runs
-    // on over as many pages as it takes.
-    function singles(chapter, n) {
+    // The heading and plate open the chapter, and the text runs on over as
+    // many pages as it takes, on the given sides in turn. Every chapter on a
+    // phone, and one too long for a spread.
+    function runOn(chapter, n, sides, fit = 1) {
       const list = units(chapter);
       const out = [];
       let at = 0;
       while (at < list.length || !out.length) {
         const first = !out.length;
-        const { page, inner } = shell(first ? "chapter opening" : "chapter", "front");
+        const { page, inner } = shell(first ? "chapter opening" : "chapter", sides[out.length % sides.length]);
+        page.style.setProperty("--fit", fit);
         if (first) {
           opening(inner, chapter, n);
           // The plate at the height its drawing needs; the text follows.
@@ -270,7 +267,7 @@
           if (mode === "spread" && pages.length % 2 === 0) pages.push({ page: el("div", "page blank"), key: "blank" });
           const n = at + 1;
           const version = chapter.dataset.version;
-                    const made = mode === "spread" ? spread(chapter, n) : singles(chapter, n);
+          const made = mode === "spread" ? spread(chapter, n) : runOn(chapter, n, ["front"]);
           made.forEach((page, part) => {
             if (part > 0) {
               const head = el("div", "runhead");
