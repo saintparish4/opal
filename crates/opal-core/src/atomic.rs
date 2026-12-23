@@ -28,9 +28,16 @@ pub struct TempFile {
 
 impl TempFile {
     pub fn create(dir: &Path, prefix: &str) -> io::Result<Self> {
-        fs::create_dir_all(dir)?;
         let path = dir.join(unique_name(prefix));
-        let file = File::options().create_new(true).write(true).open(&path)?;
+        let open = || File::options().create_new(true).write(true).open(&path);
+        // The directory is almost always there.
+        let file = match open() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                fs::create_dir_all(dir)?;
+                open()?
+            }
+            opened => opened?,
+        };
         Ok(Self {
             path,
             file: Some(file),

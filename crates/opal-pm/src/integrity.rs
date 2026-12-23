@@ -2,11 +2,12 @@
 //!
 //! `dist.integrity` is `sha512-<base64>`; packages published before 2017 carry
 //! only `dist.shasum`, a hex sha1. Both are verified against the tarball bytes
-//! *before* anything derived from them enters the CAS, because BLAKE3 addressing
+//! before anything derived from them enters the CAS, because BLAKE3 addressing
 //! answers "are these the bytes I stored" — not "are these the bytes npm
 //! published".
 
 use std::fmt;
+use std::io::{self, Read};
 
 use sha1::Sha1;
 use sha2::{Digest, Sha512};
@@ -97,7 +98,22 @@ impl Integrity {
     }
 
     pub fn verify(&self, bytes: &[u8]) -> Result<(), IntegrityError> {
-        let actual = Self::of(self.algorithm, bytes);
+        self.compare(Self::of(self.algorithm, bytes))
+    }
+
+    /// Checks bytes as they are read.
+    pub fn reader<R: Read>(&self, inner: R) -> VerifyingReader<'_, R> {
+        VerifyingReader {
+            expected: self,
+            inner,
+            hasher: match self.algorithm {
+                Algorithm::Sha512 => Hasher::Sha512(Box::default()),
+                Algorithm::Sha1 => Hasher::Sha1(Sha1::new()),
+            },
+        }
+    }
+
+    fn compare(&self, actual: Self) -> Result<(), IntegrityError> {
         if actual == *self {
             Ok(())
         } else {
@@ -106,6 +122,45 @@ impl Integrity {
                 actual: actual.to_string(),
             })
         }
+    }
+}
+
+/// What it reads, it hashes. [`Self::finish`] says whether that was what was
+/// published; until then nothing made of it is to be kept.
+pub struct VerifyingReader<'a, R> {
+    expected: &'a Integrity,
+    inner: R,
+    hasher: Hasher,
+}
+
+enum Hasher {
+    Sha512(Box<Sha512>),
+    Sha1(Sha1),
+}
+
+impl<R: Read> Read for VerifyingReader<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.inner.read(buffer)?;
+        match &mut self.hasher {
+            Hasher::Sha512(hasher) => hasher.update(&buffer[..read]),
+            Hasher::Sha1(hasher) => hasher.update(&buffer[..read]),
+        }
+        Ok(read)
+    }
+}
+
+impl<R: Read> VerifyingReader<'_, R> {
+    /// Reads whatever is left, and compares all of it.
+    pub fn finish(mut self) -> io::Result<Result<(), IntegrityError>> {
+        io::copy(&mut self, &mut io::sink())?;
+        let digest = match self.hasher {
+            Hasher::Sha512(hasher) => hasher.finalize().to_vec(),
+            Hasher::Sha1(hasher) => hasher.finalize().to_vec(),
+        };
+        Ok(self.expected.compare(Integrity {
+            algorithm: self.expected.algorithm,
+            digest,
+        }))
     }
 }
 

@@ -5,10 +5,15 @@
 //! ```
 //!
 //! The order matters and matches PRD §4.3.1: the lockfile is written from the
-//! resolution *before* anything is downloaded, so a crash during download leaves
+//! resolution before `node_modules` is touched, so a crash from then on leaves
 //! a valid lockfile describing what should be there. Every later stage is keyed
 //! by content, so re-running skips whatever is already done — a re-run with an
 //! unchanged lockfile goes straight to linking.
+//!
+//! Downloading is the one stage that doesn't wait its turn: each package is
+//! asked for as the resolve selects it ([`crate::fetch`]). All that touches is
+//! the store, which a killed install may leave holding packages no lockfile
+//! names yet. The next run finds them there.
 //!
 //! `opal add` and `opal remove` are this pipeline with an edit to
 //! `package.json` in front ([`change`]). The edit is made in memory, resolved,
@@ -28,20 +33,21 @@ use opal_core::fault::FaultPoint;
 use opal_core::path::NormalizedPath;
 
 use crate::edit::{self, AddRequest, Addition, EditError, Group};
-use crate::link::{self, Fetched, FetchedPackage, Layout, LinkError, LinkReport};
+use crate::fetch::{Fetcher, Outcome};
+use crate::link::{self, Layout, LinkError, LinkReport};
 use crate::lockfile::{self, LockfileError};
 use crate::locks::{CacheLock, InstallLock};
 use crate::manifest::{
     DEPENDENCY_SCRIPTS, DependencyClass, Manifest, ManifestError, PROJECT_SCRIPTS, Spec,
 };
 use crate::package::{PackageError, PackageStore};
-use crate::parallel;
+use crate::parallel::{self, Line};
 use crate::platform::Platform;
 use crate::progress::{Progress, Stage};
 use crate::projects::{ProjectError, ProjectIndex};
-use crate::registry::{BodyObserver, Registry, RegistryError};
+use crate::registry::{Registry, RegistryError};
 use crate::resolve::{
-    self, PackageId, Resolution, ResolveError, ResolveOptions, ResolvedPackage, Seed,
+    self, PackageId, Resolution, ResolveError, ResolveOptions, ResolvedPackage, Seed, Selected,
 };
 use crate::semver::Version;
 
@@ -412,130 +418,157 @@ fn run(
         }
         Err(error) => return Err(error.into()),
     };
-    let resolution = match existing {
-        // A change always resolves, even one that leaves the requirements as
-        // they were: `opal add` of a package the lockfile already holds is a
-        // request for the version the registry has now.
-        Some(resolution)
-            if edited.is_none() && resolve::requirements_match(&resolution, &manifest) =>
-        {
-            resolution
-        }
-        stale => {
-            // Under --frozen-lockfile an older lockfile has already failed above,
-            // so no lockfile here means there was no file at all, which calls for
-            // a different remedy than a stale one.
-            if options.frozen_lockfile {
-                return Err(if stale.is_some() {
-                    InstallError::LockfileOutdated
-                } else {
-                    InstallError::LockfileMissing
-                });
-            }
-            let started = resolving.unwrap_or_else(|| {
-                progress.stage(Stage::Resolving);
-                Instant::now()
-            });
-            let seed = Seed {
-                locked: stale.as_ref(),
-                pinned: edited
-                    .as_ref()
-                    .map(|edited| edited.pinned.clone())
-                    .unwrap_or_default(),
-            };
-            // Always resolves devDependencies, whatever this install links, so
-            // one lockfile serves a dev install and a production one.
-            let resolved = resolve::resolve_from(
-                registry,
-                &manifest,
-                &ResolveOptions {
-                    include_development: true,
-                    ..ResolveOptions::default()
-                },
-                &seed,
-                progress,
-            )?;
-            // Rendered before the manifest is written, because rendering can
-            // refuse, and a manifest written ahead of a lockfile that never
-            // follows is the one state this order exists to rule out.
-            let rendered = lockfile::render(&resolved)?;
-            if let Some(edited) = &edited
-                && edited.text != text
+    // Everything that talks to the registry happens in here: the resolve, and
+    // the downloads, which start as the resolve selects packages rather than
+    // when it is done. All of it is over when the scope is left.
+    let line = Line::new(parallel::REQUESTS);
+    let fetcher = Fetcher::new(registry, store, &line, progress);
+    let (resolution, plan, outcome) = std::thread::scope(|scope| -> Result<_, InstallError> {
+        let _fetching = fetcher.fetching();
+        let resolution = match existing {
+            // A change always resolves, even one that leaves the requirements as
+            // they were: `opal add` of a package the lockfile already holds is a
+            // request for the version the registry has now.
+            Some(resolution)
+                if edited.is_none() && resolve::requirements_match(&resolution, &manifest) =>
             {
-                replace_atomic(
-                    &manifest_path,
-                    edited.text.as_bytes(),
-                    Some(FAULT_BEFORE_MANIFEST_RENAME),
-                )
-                .map_err(|source| InstallError::Io {
-                    path: manifest_path.clone(),
-                    source,
-                })?;
+                resolution
             }
-            lockfile::write_rendered(&lockfile_path, &rendered)?;
-            report.timings.resolve = started.elapsed();
-            report.resolved = true;
-            resolved
+            stale => {
+                // Under --frozen-lockfile an older lockfile has already failed above,
+                // so no lockfile here means there was no file at all, which calls for
+                // a different remedy than a stale one.
+                if options.frozen_lockfile {
+                    return Err(if stale.is_some() {
+                        InstallError::LockfileOutdated
+                    } else {
+                        InstallError::LockfileMissing
+                    });
+                }
+                let started = resolving.unwrap_or_else(|| {
+                    progress.stage(Stage::Resolving);
+                    Instant::now()
+                });
+                let seed = Seed {
+                    locked: stale.as_ref(),
+                    pinned: edited
+                        .as_ref()
+                        .map(|edited| edited.pinned.clone())
+                        .unwrap_or_default(),
+                };
+                // Always resolves devDependencies, whatever this install links, so
+                // one lockfile serves a dev install and a production one.
+                let resolved = resolve::resolve_onto(
+                    registry,
+                    &manifest,
+                    &ResolveOptions {
+                        include_development: true,
+                        ..ResolveOptions::default()
+                    },
+                    &seed,
+                    progress,
+                    &line,
+                    Some(&Selected {
+                        told: &|package| fetcher.want(scope, package),
+                        platform: &options.platform,
+                        include_development: options.include_development,
+                    }),
+                )?;
+                // Rendered before the manifest is written, because rendering can
+                // refuse, and a manifest written ahead of a lockfile that never
+                // follows is the one state this order exists to rule out.
+                let rendered = lockfile::render(&resolved)?;
+                if let Some(edited) = &edited
+                    && edited.text != text
+                {
+                    replace_atomic(
+                        &manifest_path,
+                        edited.text.as_bytes(),
+                        Some(FAULT_BEFORE_MANIFEST_RENAME),
+                    )
+                    .map_err(|source| InstallError::Io {
+                        path: manifest_path.clone(),
+                        source,
+                    })?;
+                }
+                lockfile::write_rendered(&lockfile_path, &rendered)?;
+                report.timings.resolve = started.elapsed();
+                report.resolved = true;
+                resolved
+            }
+        };
+        if let Some(edited) = &edited {
+            report.requested = edited
+                .pinned
+                .keys()
+                .filter_map(|name| {
+                    let record = resolution
+                        .requirements
+                        .iter()
+                        .find(|record| &record.name == name)?;
+                    let version = record.version.clone()?;
+                    Some((
+                        name.clone(),
+                        PackageId::new(record.package.clone(), version),
+                    ))
+                })
+                .collect();
+            report.removed_direct = edited.removed.clone();
         }
-    };
-    if let Some(edited) = edited {
-        report.requested = edited
-            .pinned
-            .keys()
-            .filter_map(|name| {
-                let record = resolution
-                    .requirements
-                    .iter()
-                    .find(|record| &record.name == name)?;
-                let version = record.version.clone()?;
-                Some((
-                    name.clone(),
-                    PackageId::new(record.package.clone(), version),
-                ))
-            })
-            .collect();
-        report.removed_direct = edited.removed;
-    }
 
-    // Recorded as soon as there is a lockfile worth marking from — before
-    // fetching, not after linking. A killed install's already-fetched packages
-    // then stay live for the retry instead of being collected in between.
-    projects.record(project_root)?;
+        // Recorded as soon as there is a lockfile worth marking from — before
+        // fetching, not after linking. A killed install's already-fetched packages
+        // then stay live for the retry instead of being collected in between.
+        projects.record(project_root)?;
 
-    // Planned before anything is fetched, so a package the tree does not
-    // contain — another platform's native binary, a devDependency under
-    // --production — is never downloaded either.
-    let plan = link::plan(
-        &resolution,
-        &link::PlanOptions {
-            platform: options.platform.clone(),
-            include_development: options.include_development,
-        },
-    );
-    report.packages = plan.layout.len();
+        // What the tree does not contain — another platform's native binary, a
+        // devDependency under --production — is not waited for, and with a
+        // lockfile to go by, never downloaded either. Without one, the resolve
+        // leaves out what it can tell will not be reached.
+        let plan = link::plan(
+            &resolution,
+            &link::PlanOptions {
+                platform: options.platform.clone(),
+                include_development: options.include_development,
+            },
+        );
+        report.packages = plan.layout.len();
 
-    progress.stage(Stage::Fetching {
-        packages: report.packages,
-    });
-    // A dependency the host cannot run, that nothing declared optional, is
-    // npm's EBADPLATFORM: linking it produces a tree that fails at run time
-    // instead of an install that fails now.
-    if !plan.platform_rejected.is_empty() {
-        return Err(InstallError::UnsupportedPlatform {
-            rejected: plan.platform_rejected,
+        progress.stage(Stage::Fetching {
+            packages: report.packages,
         });
-    }
+        // A dependency the host cannot run, that nothing declared optional, is
+        // npm's EBADPLATFORM: linking it produces a tree that fails at run time
+        // instead of an install that fails now.
+        if !plan.platform_rejected.is_empty() {
+            return Err(InstallError::UnsupportedPlatform {
+                rejected: plan.platform_rejected,
+            });
+        }
 
-    let started = Instant::now();
-    let fetched = fetch_all(
-        registry,
-        store,
-        &resolution,
-        &plan.layout,
-        &mut report,
-        progress,
-    )?;
-    report.timings.fetch = started.elapsed();
+        // Once per package, however many places the layout puts it.
+        let wanted: BTreeMap<&PackageId, &ResolvedPackage> = plan
+            .layout
+            .values()
+            .filter_map(|id| Some((id, resolution.package(id)?)))
+            .collect();
+        let direct: BTreeSet<PackageId> =
+            resolution.roots().into_iter().map(|root| root.id).collect();
+        fetcher.report(&wanted);
+        let started = Instant::now();
+        let outcome = fetcher.finish(scope, &wanted, &direct)?;
+        report.timings.fetch = started.elapsed();
+        Ok((resolution, plan, outcome))
+    })?;
+    let Outcome {
+        fetched,
+        downloaded,
+        already_stored,
+        repaired,
+    } = outcome;
+    report.fetched = downloaded;
+    report.already_stored = already_stored;
+    report.repaired = repaired;
 
     progress.stage(Stage::Linking {
         packages: report.packages,
@@ -639,109 +672,4 @@ fn scripts_not_run(project_root: &Path, layout: &Layout) -> Vec<(PackageId, Unru
     let mut found: Vec<(PackageId, UnrunScripts)> = found.into_iter().flatten().collect();
     found.sort();
     found
-}
-
-/// What one fetching thread got done.
-#[derive(Default)]
-struct Batch {
-    packages: Vec<(PackageId, FetchedPackage)>,
-    downloaded: usize,
-    already_stored: usize,
-    repaired: Vec<PackageId>,
-}
-
-/// Ensures the contents of everything the planned tree names are in the store.
-///
-/// Packages are fetched and ingested several at a time: each is independent
-/// of the others, and every write underneath is content-addressed or atomic,
-/// so two threads ingesting at once cannot disturb each other. The result is
-/// keyed by package, so it is the same whichever download finished first.
-/// One package's download, as the registry reports it, passed on under the
-/// package's name: the registry knows a URL, and progress is about packages.
-struct Download<'a> {
-    id: &'a PackageId,
-    progress: &'a dyn Progress,
-}
-
-impl BodyObserver for Download<'_> {
-    fn started(&self, total: Option<u64>) {
-        self.progress.download_started(self.id, total);
-    }
-
-    fn received(&self, bytes: u64) {
-        self.progress.downloaded(self.id, bytes);
-    }
-}
-
-fn fetch_all(
-    registry: &dyn Registry,
-    store: &PackageStore,
-    resolution: &Resolution,
-    layout: &Layout,
-    report: &mut InstallReport,
-    progress: &dyn Progress,
-) -> Result<Fetched, InstallError> {
-    // Once per package, however many places the layout puts it.
-    let wanted: BTreeMap<&PackageId, &ResolvedPackage> = layout
-        .values()
-        .filter_map(|id| Some((id, resolution.package(id)?)))
-        .collect();
-    let wanted: Vec<(&PackageId, &ResolvedPackage)> = wanted.into_iter().collect();
-
-    let batches = parallel::each(
-        &wanted,
-        parallel::REQUESTS.min(wanted.len()),
-        Batch::default,
-        |(id, package), batch: &mut Batch| {
-            // Before the store is asked, so whether a lockfile is accepted
-            // never depends on what this machine has downloaded before. The
-            // store is keyed by integrity alone, and a hostile line can name
-            // the integrity of another package already in it.
-            registry.verify_tarball_url(&id.name, &id.version, &package.tarball)?;
-            // Checked, not trusted: the store is hardlinked into every project
-            // that uses it, so a file changed under one `node_modules` is
-            // changed here. A package that is no longer what was stored is
-            // downloaded again, which puts back what was removed.
-            let stored = match store.lookup(&package.integrity)? {
-                Some(hash) => {
-                    let intact = store.intact(&hash)?;
-                    if intact.is_none() {
-                        batch.repaired.push((*id).clone());
-                    }
-                    intact.map(|index| (hash, index))
-                }
-                None => None,
-            };
-            let from_store = stored.is_some();
-            let (index_hash, index) = match stored {
-                Some(found) => {
-                    batch.already_stored += 1;
-                    found
-                }
-                None => {
-                    let download = Download { id, progress };
-                    let tarball = registry.tarball_observed(&package.tarball, &download)?;
-                    let hash = store.ingest(&id.name, &id.version, &package.integrity, &tarball)?;
-                    batch.downloaded += 1;
-                    (hash, store.read_index(&hash)?)
-                }
-            };
-            progress.fetched(id, from_store);
-            batch
-                .packages
-                .push(((*id).clone(), FetchedPackage { index_hash, index }));
-            Ok::<(), InstallError>(())
-        },
-    )?;
-
-    let mut fetched: Fetched = BTreeMap::new();
-    for batch in batches {
-        report.fetched += batch.downloaded;
-        report.already_stored += batch.already_stored;
-        report.repaired.extend(batch.repaired);
-        fetched.extend(batch.packages);
-    }
-    // Threads finish in any order.
-    report.repaired.sort();
-    Ok(fetched)
 }

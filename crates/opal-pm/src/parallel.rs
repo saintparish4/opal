@@ -11,7 +11,7 @@
 //! about threads.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 /// How many threads to use for filesystem work.
 ///
@@ -77,6 +77,92 @@ impl Drop for Pass<'_> {
     fn drop(&mut self) {
         *self.0.free.lock().unwrap_or_else(PoisonError::into_inner) += 1;
         self.0.freed.notify_one();
+    }
+}
+
+/// The queue for a set number of requests, in which some go first.
+///
+/// An install asks the registry for metadata and for packages at once, and
+/// what one can use up the other waits for. Metadata goes first: it is small,
+/// and it is what says which packages to ask for next.
+#[derive(Debug)]
+pub struct Line {
+    places: Mutex<Places>,
+    freed_first: Condvar,
+    freed: Condvar,
+}
+
+#[derive(Debug)]
+struct Places {
+    free: usize,
+    /// How many are waiting that go first.
+    first: usize,
+}
+
+/// A place in a [`Line`], given up when dropped.
+pub struct Place<'a>(&'a Line);
+
+impl Line {
+    pub fn new(places: usize) -> Self {
+        Self {
+            places: Mutex::new(Places {
+                free: places.max(1),
+                first: 0,
+            }),
+            freed_first: Condvar::new(),
+            freed: Condvar::new(),
+        }
+    }
+
+    fn places(&self) -> MutexGuard<'_, Places> {
+        self.places.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits for a place, ahead of everyone in [`Self::enter`].
+    pub fn enter_first(&self) -> Place<'_> {
+        let mut places = self.places();
+        places.first += 1;
+        let mut places = self
+            .freed_first
+            .wait_while(places, |places| places.free == 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        places.first -= 1;
+        places.free -= 1;
+        self.pass_on(&places);
+        Place(self)
+    }
+
+    /// Waits for a place nobody in [`Self::enter_first`] is waiting for.
+    pub fn enter(&self) -> Place<'_> {
+        let mut places = self
+            .freed
+            .wait_while(self.places(), |places| places.free <= places.first)
+            .unwrap_or_else(PoisonError::into_inner);
+        places.free -= 1;
+        self.pass_on(&places);
+        Place(self)
+    }
+
+    /// Wakes whoever a free place is for. One at a time: each passes the rest
+    /// on, so a place freed while another was being taken isn't forgotten.
+    fn pass_on(&self, places: &Places) {
+        if places.free == 0 {
+            return;
+        }
+        if places.first > 0 {
+            self.freed_first.notify_one();
+        }
+        if places.free > places.first {
+            self.freed.notify_one();
+        }
+    }
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        let mut places = self.0.places();
+        places.free += 1;
+        self.0.pass_on(&places);
     }
 }
 
@@ -186,6 +272,61 @@ mod tests {
         .unwrap();
         assert!((1..=3).contains(&most.into_inner()));
         assert_eq!(inside.into_inner(), 0);
+    }
+
+    /// Every place is used, none twice, and everyone gets one: a wake-up lost
+    /// between the two kinds would hang this.
+    #[test]
+    fn test_a_line_has_only_its_places_and_forgets_nobody() {
+        let line = Line::new(3);
+        let (inside, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let items: Vec<usize> = (0..2000).collect();
+        each(
+            &items,
+            32,
+            || (),
+            |item, ()| {
+                let _place = if item % 3 == 0 {
+                    line.enter_first()
+                } else {
+                    line.enter()
+                };
+                most.fetch_max(inside.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                std::thread::yield_now();
+                inside.fetch_sub(1, Ordering::SeqCst);
+                Ok::<(), ()>(())
+            },
+        )
+        .unwrap();
+        assert!((1..=3).contains(&most.into_inner()));
+    }
+
+    #[test]
+    fn test_who_goes_first_in_a_line_goes_first() {
+        let line = Line::new(1);
+        let order = Mutex::new(Vec::new());
+        let held = line.enter();
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    let _place = line.enter();
+                    order.lock().unwrap().push("rest");
+                });
+            }
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    let _place = line.enter_first();
+                    order.lock().unwrap().push("first");
+                });
+            }
+            while line.places().first < 4 {
+                std::thread::yield_now();
+            }
+            drop(held);
+        });
+        let order = order.into_inner().unwrap();
+        assert_eq!(order[..4], ["first"; 4]);
+        assert_eq!(order[4..], ["rest"; 4]);
     }
 
     #[test]

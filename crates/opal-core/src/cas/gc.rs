@@ -74,7 +74,9 @@ pub fn collect(
 
         let size = cas.size_of(&hash).unwrap_or(0);
         if !options.dry_run {
-            remove(cas, &hash)?;
+            // Another process may have collected the same object first; the
+            // end state is the one we wanted either way.
+            cas.remove(&hash)?;
         }
         report.objects_removed += 1;
         report.bytes_reclaimed += size;
@@ -101,17 +103,6 @@ pub fn collect(
     }
 
     Ok(report)
-}
-
-fn remove(cas: &Cas, hash: &ContentHash) -> Result<(), CasError> {
-    let path = cas.object_path(hash);
-    match fs::remove_file(&path) {
-        Ok(()) => Ok(()),
-        // Another process may have collected the same object first; the end
-        // state is the one we wanted either way.
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(source) => Err(CasError::io(path, source)),
-    }
 }
 
 #[cfg(test)]

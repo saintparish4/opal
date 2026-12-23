@@ -600,29 +600,36 @@ fn make_room(
 fn link_files(share: &Share<'_>, cas: &Cas, report: &mut LinkReport) -> Result<(), LinkError> {
     for (position, (path, file)) in share.files.iter().enumerate() {
         let destination = share.of.directory.join(path.as_str());
-        let source = cas.object_path(&file.hash);
+        let copy = |mode| {
+            cas.find(&file.hash, |source| {
+                copy_with_mode(source, &destination, mode)
+            })
+        };
 
         if file.executable {
             // CAS objects are read-only and shared by inode, so a file that
             // needs its execute bit gets a private copy instead of a hardlink.
-            copy_with_mode(&source, &destination, 0o555)?;
+            copy(0o555)?;
             report.files_copied += 1;
         } else if report.hardlink_fallback.is_some() {
             // Already established that this filesystem cannot do it. Per
             // thread: each worker pays one failed `hard_link` to find out,
             // which is cheaper than an atomic read on every file to save them.
-            copy_with_mode(&source, &destination, 0o444)?;
+            copy(0o444)?;
             report.files_copied += 1;
         } else {
-            match std::fs::hard_link(&source, &destination) {
+            match cas.find(&file.hash, |source| {
+                std::fs::hard_link(source, &destination)
+            }) {
                 Ok(()) => report.files_linked += 1,
-                Err(error) => {
+                Err(CasError::Io { source: error, .. }) => {
                     if let LinkFailure::Impossible(reason) = classify_link_failure(&error) {
                         report.hardlink_fallback = Some(reason);
                     }
-                    copy_with_mode(&source, &destination, 0o444)?;
+                    copy(0o444)?;
                     report.files_copied += 1;
                 }
+                Err(error) => return Err(error.into()),
             }
         }
 
@@ -667,9 +674,16 @@ fn make_directories_of<'a>(
     Ok(())
 }
 
-fn copy_with_mode(source: &Path, destination: &Path, mode: u32) -> Result<(), LinkError> {
-    std::fs::copy(source, destination).map_err(|error| LinkError::io(destination, error))?;
-    set_mode(destination, mode)
+fn copy_with_mode(source: &Path, destination: &Path, mode: u32) -> std::io::Result<()> {
+    std::fs::copy(source, destination)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(destination, std::fs::Permissions::from_mode(mode))?;
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    Ok(())
 }
 
 fn set_mode(path: &Path, mode: u32) -> Result<(), LinkError> {

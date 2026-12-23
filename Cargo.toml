@@ -44,7 +44,8 @@ tempfile = "3"
 
 # npm tarballs are gzipped tar: one crate per concern, neither worth
 # hand-rolling. The tarball traversal guard is ours (opal-pm).
-flate2 = "1.1.9"
+# zlib-rs unpacks about twice as fast as the default backend, and is Rust too.
+flate2 = { version = "1.1.9", default-features = false, features = ["zlib-rs"] }
 tar = "0.4.46"
 # dist.integrity is sha512; packages published before 2017 carry only a sha1
 # shasum. Cryptographic primitives are never hand-rolled.
@@ -52,7 +53,9 @@ sha2 = "0.11.0"
 sha1 = "0.11.0"
 # Blocking HTTP with rustls: no async runtime to thread through the install
 # pipeline, and no OpenSSL system dependency for the single static binary.
-ureq = "3.4.0"
+# ~3.4 and not ^3.4: the hook that keeps looked-up addresses is outside its semver
+# promise, so a minor release is taken by hand.
+ureq = "~3.4.0"
 # Progress rendering for opal-cli only. Drawing a bar in place is terminal
 # capability detection, cursor control, redraw throttling and width handling —
 # not the hundred lines of escape codes it looks like. A full TUI framework

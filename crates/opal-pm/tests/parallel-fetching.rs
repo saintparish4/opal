@@ -17,7 +17,10 @@ use opal_pm::manifest::Manifest;
 use opal_pm::package::PackageStore;
 use opal_pm::progress::Silent;
 use opal_pm::projects::ProjectIndex;
-use opal_pm::registry::{Fetched, HttpTransport, NpmRegistry, RegistryError, Request, Transport};
+use opal_pm::registry::{
+    Fetched, HttpTransport, NpmRegistry, RegistryError, Request, RetryPolicy, RetryingTransport,
+    Transport,
+};
 use opal_pm::resolve::{self, ResolveError, ResolveOptions};
 
 /// What reached the transport, and how many requests were ever in it at once.
@@ -227,6 +230,64 @@ fn test_packuments_for_one_level_are_fetched_at_the_same_time() {
     );
 }
 
+/// Holds back one package's answer until another package has been asked for.
+struct HeldBack {
+    inner: HttpTransport,
+    held: &'static str,
+    until: &'static str,
+    asked: Mutex<bool>,
+    was_asked: Condvar,
+    kept_waiting: Arc<Mutex<bool>>,
+}
+
+impl Transport for HeldBack {
+    fn get(&self, request: &Request<'_>) -> Result<Fetched, RegistryError> {
+        if request.url.ends_with(self.until) {
+            *self.asked.lock().unwrap() = true;
+            self.was_asked.notify_all();
+        }
+        if request.url.ends_with(self.held) {
+            let (_asked, waited) = self
+                .was_asked
+                .wait_timeout_while(self.asked.lock().unwrap(), LINGER, |asked| !*asked)
+                .unwrap();
+            *self.kept_waiting.lock().unwrap() = waited.timed_out();
+        }
+        self.inner.get(request)
+    }
+}
+
+/// `b` answers last, and everything under `a` and `c`, two levels further
+/// down, is asked for meanwhile. A level at a time, `leaf` would not be.
+#[test]
+fn test_one_slow_answer_does_not_hold_up_the_rest_of_the_tree() {
+    let sandbox = Sandbox::new();
+    let kept_waiting = Arc::new(Mutex::new(false));
+    let registry = NpmRegistry::with_transport(
+        sandbox.registry.url(),
+        Box::new(HeldBack {
+            inner: HttpTransport::new(),
+            held: "/b.json",
+            until: "/leaf.json",
+            asked: Mutex::new(false),
+            was_asked: Condvar::new(),
+            kept_waiting: Arc::clone(&kept_waiting),
+        }),
+    );
+    let resolution = resolve::resolve(&registry, &sandbox.manifest(), &ResolveOptions::default())
+        .expect("resolve");
+
+    assert!(
+        !*kept_waiting.lock().unwrap(),
+        "`leaf` was only asked for once `b` had answered"
+    );
+    assert_eq!(
+        lockfile::render(&resolution).expect("render"),
+        sandbox.resolve(1).0,
+        "and the answer is the same"
+    );
+}
+
 #[test]
 fn test_a_required_package_refused_while_fetching_ahead_fails_the_resolve() {
     let sandbox = Sandbox::new();
@@ -307,5 +368,111 @@ fn test_tarballs_are_downloaded_at_the_same_time_into_the_same_tree() {
                 .is_file(),
             "{package} is installed"
         );
+    }
+}
+
+/// Bytes gzip can't make smaller, so that a package of them is as large to
+/// download as it is to unpack.
+fn noise(length: usize) -> String {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    (0..length)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            char::from(b'!' + (state % 90) as u8)
+        })
+        .collect()
+}
+
+/// Delivers part of each tarball and then loses the connection, a set number
+/// of times.
+struct BreaksOff {
+    inner: HttpTransport,
+    times: Mutex<usize>,
+}
+
+impl Transport for BreaksOff {
+    fn get(&self, request: &Request<'_>) -> Result<Fetched, RegistryError> {
+        let Some(observer) = request.observer else {
+            return self.inner.get(request);
+        };
+        let mut times = self.times.lock().unwrap();
+        if *times == 0 {
+            drop(times);
+            return self.inner.get(request);
+        }
+        *times -= 1;
+        drop(times);
+        let Fetched::Fresh(response) = self.inner.get(&Request {
+            observer: None,
+            ..*request
+        })?
+        else {
+            unreachable!("a file is always fresh");
+        };
+        observer.started(Some(response.body.len() as u64));
+        observer.arrived(&response.body[..response.body.len() / 2]);
+        Err(RegistryError::Transport {
+            url: request.url.to_string(),
+            message: "connection reset".to_string(),
+        })
+    }
+}
+
+/// A package large enough to be unpacked while it arrives, whose download is
+/// cut off and starts over. What was unpacked of the first try is dropped,
+/// and the package is as published.
+#[test]
+fn test_a_large_download_that_starts_over_is_stored_as_published() {
+    let contents = noise(4 * 1024 * 1024);
+    // Two retries: the third attempt is the last there is.
+    for (failures, succeeds) in [(0, true), (2, true), (3, false)] {
+        let mut sandbox = Sandbox::new();
+        sandbox
+            .registry
+            .publish(Package::new("large", "1.0.0").file("data.txt", &contents));
+        write_project(
+            &sandbox.project,
+            serde_json::json!({ "dependencies": { "large": "^1.0.0" } }),
+        );
+        let store =
+            PackageStore::open(sandbox.cache.open_cas().expect("cas"), sandbox.cache.path())
+                .expect("package store");
+        let projects =
+            ProjectIndex::new(sandbox.cache.path().join("projects")).expect("project index");
+        let registry = NpmRegistry::with_transport(
+            sandbox.registry.url(),
+            Box::new(RetryingTransport::new(
+                BreaksOff {
+                    inner: HttpTransport::new(),
+                    times: Mutex::new(failures),
+                },
+                RetryPolicy {
+                    attempts: 3,
+                    backoff: Duration::ZERO,
+                },
+            )),
+        );
+
+        let result = install::install(
+            &sandbox.project,
+            &registry,
+            &store,
+            &projects,
+            &InstallOptions::default(),
+            &Silent,
+        );
+
+        assert!(store.cas().temp_files().unwrap().is_empty());
+        if succeeds {
+            assert_eq!(result.expect("install").fetched, 1);
+            let installed = sandbox.project.join("node_modules/large/data.txt");
+            assert!(std::fs::read_to_string(installed).unwrap() == contents);
+        } else {
+            let error = result.expect_err("every attempt failed").to_string();
+            assert!(error.contains("connection reset"), "{error}");
+            assert!(store.cas().object_hashes().unwrap().is_empty());
+        }
     }
 }

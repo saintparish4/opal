@@ -1,5 +1,6 @@
 pub mod diagnose;
 pub mod edit;
+mod fetch;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 pub mod gc;

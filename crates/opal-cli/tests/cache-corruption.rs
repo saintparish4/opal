@@ -102,7 +102,6 @@ impl Store {
             .join("cas")
             .join("objects")
             .join(&hex[0..2])
-            .join(&hex[2..4])
             .join(&hex)
     }
 

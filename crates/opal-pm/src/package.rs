@@ -8,7 +8,7 @@
 //! materialize a package with hardlinks alone.
 
 use std::collections::BTreeMap;
-use std::io::Read as _;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -36,6 +36,10 @@ const BUFFERED_ENTRY_BYTES: u64 = 8 * 1024 * 1024;
 /// stores them. This, not the package's size, is what an ingest holds in
 /// memory — and one package per core is being ingested at once.
 const BATCH_BYTES: u64 = BUFFERED_ENTRY_BYTES;
+
+/// How many files are worth a thread of their own to store. Most packages have
+/// a handful, and starting a thread costs about as much as storing three.
+const FILES_PER_THREAD: usize = 64;
 
 /// Which ceiling a tarball ran into.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -144,13 +148,16 @@ pub struct PackageFile {
     pub size: u64,
 }
 
+/// A package's files, by their path inside it.
+pub type Files = BTreeMap<NormalizedPath, PackageFile>;
+
 /// What a package *is*, as far as Opal is concerned.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct PackageIndex {
     pub format: u32,
     pub name: String,
     pub version: Version,
-    pub files: BTreeMap<NormalizedPath, PackageFile>,
+    pub files: Files,
 }
 
 impl PackageIndex {
@@ -333,7 +340,7 @@ impl PackageStore {
         let index = match self.read_index(index_hash) {
             Ok(index) => index,
             Err(PackageError::Cas(CasError::Corrupt { .. } | CasError::Missing { .. })) => {
-                let _ = std::fs::remove_file(self.cas.object_path(index_hash));
+                let _ = self.cas.remove(index_hash);
                 return Ok(None);
             }
             Err(error) => return Err(error),
@@ -367,9 +374,64 @@ impl PackageStore {
         integrity: &Integrity,
         tarball: &[u8],
     ) -> Result<ContentHash, PackageError> {
+        Ok(self.ingest_package(name, version, integrity, tarball)?.0)
+    }
+
+    /// [`Self::ingest`], with the index it recorded.
+    pub fn ingest_package(
+        &self,
+        name: &str,
+        version: &Version,
+        integrity: &Integrity,
+        tarball: &[u8],
+    ) -> Result<(ContentHash, PackageIndex), PackageError> {
         fault::checkpoint(FAULT_BEFORE_VERIFY);
         let working = self.ingests.enter();
         integrity.verify(tarball)?;
+        let (objects, files) = self.unpack(name, version, tarball)?;
+        // What is left is waiting for the disk, and another package can be
+        // unpacked meanwhile.
+        drop(working);
+        self.record(name, version, integrity, objects, files)
+    }
+
+    /// [`Self::ingest_package`], for a tarball that is still arriving.
+    ///
+    /// It is unpacked before all of it is here to be checked, so what comes
+    /// out waits in `tmp/`, as every package's files do until they are synced.
+    /// Only if the whole of it was what was published do they enter the CAS.
+    ///
+    /// Not one of the packages [`Self::ingest_package`] unpacks at once: this
+    /// mostly waits for the network, and a core should not wait with it. The
+    /// caller limits how many there are.
+    pub fn ingest_arriving(
+        &self,
+        name: &str,
+        version: &Version,
+        integrity: &Integrity,
+        tarball: impl Read,
+    ) -> Result<(ContentHash, PackageIndex), PackageError> {
+        let mut tarball = integrity.reader(tarball);
+        let unpacked = self.unpack(name, version, &mut tarball);
+        // First, because the wrong bytes may well not unpack either, and that
+        // they are the wrong bytes is what there is to say about them.
+        fault::checkpoint(FAULT_BEFORE_VERIFY);
+        tarball.finish().map_err(|source| PackageError::Tarball {
+            name: name.to_string(),
+            version: version.clone(),
+            source,
+        })??;
+        let (objects, files) = unpacked?;
+        self.record(name, version, integrity, objects, files)
+    }
+
+    /// Reads a tarball's files into a batch of objects, and lists them.
+    fn unpack(
+        &self,
+        name: &str,
+        version: &Version,
+        tarball: impl Read,
+    ) -> Result<(Batch<'_>, Files), PackageError> {
         let objects = self.cas.batch();
 
         let decoder = flate2::read::GzDecoder::new(tarball);
@@ -380,7 +442,7 @@ impl PackageStore {
             source,
         })?;
 
-        let mut files = BTreeMap::new();
+        let mut files = Files::new();
         let mut batch: Vec<Buffered> = Vec::new();
         let mut batch_bytes: u64 = 0;
         let mut entries_seen: usize = 0;
@@ -487,7 +549,18 @@ impl PackageStore {
                 version: version.clone(),
             });
         }
+        Ok((objects, files))
+    }
 
+    /// Puts an unpacked and verified package in the store, under `integrity`.
+    fn record(
+        &self,
+        name: &str,
+        version: &Version,
+        integrity: &Integrity,
+        objects: Batch<'_>,
+        files: Files,
+    ) -> Result<(ContentHash, PackageIndex), PackageError> {
         let index = PackageIndex {
             format: INDEX_FORMAT_VERSION,
             name: name.to_string(),
@@ -495,15 +568,12 @@ impl PackageStore {
             files,
         };
         let hash = objects.put(&index.to_bytes())?;
-        // What is left is waiting for the disk, and another package can be
-        // unpacked meanwhile.
-        drop(working);
         objects.commit()?;
 
         let pointer = self.pointer_path(integrity);
         write_atomic_unsynced(&pointer, format!("{hash}\n").as_bytes())
             .map_err(|source| PackageError::io(pointer, source))?;
-        Ok(hash)
+        Ok((hash, index))
     }
 
     /// Writes the buffered entries into `objects` and records them, leaving
@@ -517,7 +587,7 @@ impl PackageStore {
         &self,
         objects: &Batch<'_>,
         batch: &mut Vec<Buffered>,
-        files: &mut BTreeMap<NormalizedPath, PackageFile>,
+        files: &mut Files,
     ) -> Result<(), PackageError> {
         if batch.is_empty() {
             return Ok(());
@@ -525,7 +595,8 @@ impl PackageStore {
         let positions: Vec<usize> = (0..batch.len()).collect();
         let stored = parallel::each(
             &positions,
-            self.ingest_threads.min(batch.len()),
+            self.ingest_threads
+                .min(batch.len().div_ceil(FILES_PER_THREAD)),
             Vec::new,
             |position, stored: &mut Vec<(usize, ContentHash)>| {
                 stored.push((*position, objects.put(&batch[*position].bytes)?));
@@ -583,6 +654,7 @@ fn strip_package_root(path: &Path) -> Option<NormalizedPath> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::integrity::Algorithm;
 
     fn tarball(files: &[(&str, &[u8], u32)]) -> Vec<u8> {
         let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
@@ -605,6 +677,67 @@ mod tests {
         let cas = Cas::open(directory.path().join("cas")).unwrap();
         let store = PackageStore::open(cas, directory.path()).unwrap();
         (directory, store)
+    }
+
+    /// A tarball that stops partway, as one does whose download failed.
+    struct CutShort<'a>(&'a [u8]);
+
+    impl Read for CutShort<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.read(buffer)? {
+                0 => Err(std::io::Error::other("the connection was lost")),
+                read => Ok(read),
+            }
+        }
+    }
+
+    /// Unpacked as it arrives or once it is here, a package is the same, and
+    /// so is what is refused. Nothing of a refused one is in the store.
+    #[test]
+    fn test_a_tarball_unpacked_as_it_arrives_is_held_to_the_same_integrity() {
+        let (_a, whole) = store();
+        let (_b, arriving) = store();
+        let bytes = tarball(&[
+            ("package/package.json", b"{}", 0o644),
+            ("package/cli.js", b"#!/usr/bin/env node", 0o755),
+        ]);
+        let version = Version::new(1, 0, 0);
+        for algorithm in [Algorithm::Sha512, Algorithm::Sha1] {
+            let integrity = Integrity::of(algorithm, &bytes);
+            assert_eq!(
+                arriving
+                    .ingest_arriving("demo", &version, &integrity, bytes.as_slice())
+                    .unwrap(),
+                whole
+                    .ingest_package("demo", &version, &integrity, &bytes)
+                    .unwrap()
+            );
+            assert!(arriving.lookup(&integrity).unwrap().is_some());
+        }
+
+        let (_c, refusing) = store();
+        let integrity = Integrity::of(Algorithm::Sha512, &bytes);
+        // Trailing bytes the unpacking has no use for are checked too.
+        let mut longer = bytes.clone();
+        longer.extend_from_slice(b"more");
+        for wrong in [
+            &b"not a tarball"[..],
+            &longer,
+            &tarball(&[("package/x", b"x", 0o644)]),
+        ] {
+            let error = refusing
+                .ingest_arriving("demo", &version, &integrity, wrong)
+                .unwrap_err();
+            assert!(matches!(error, PackageError::Integrity(_)), "{error}");
+        }
+        let error = refusing
+            .ingest_arriving("demo", &version, &integrity, CutShort(&bytes[..40]))
+            .unwrap_err();
+        assert!(matches!(error, PackageError::Tarball { .. }), "{error}");
+
+        assert!(refusing.lookup(&integrity).unwrap().is_none());
+        assert!(refusing.cas().object_hashes().unwrap().is_empty());
+        assert!(refusing.cas().temp_files().unwrap().is_empty());
     }
 
     /// What a power cut can leave of a pointer, which is written unsynced:

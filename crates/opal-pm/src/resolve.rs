@@ -10,28 +10,32 @@
 //! two runs over the same inputs is a lockfile nobody can review. Every
 //! collection here is ordered, and the work queue is drained in sorted order.
 //!
-//! Only the waiting is concurrent. Before each breadth-first level is
-//! resolved, the packuments it is about to ask for are fetched several at a
-//! time; the level is then resolved one request after another, exactly as if
-//! nothing had been fetched ahead. The order selections are made in is the
-//! result, so that order never depends on which response arrived first.
+//! Only the waiting is concurrent. Beside the walk that decides, another
+//! follows each package's dependencies as soon as its packument arrives, so
+//! that what the first is about to ask for is already here ([`ahead`]). The
+//! requests are still resolved one after another, exactly as if nothing had
+//! been fetched ahead. The order selections are made in is the result, so
+//! that order never depends on which response arrived first.
 //!
 //! A resolve that replaces a lockfile starts from it ([`Seed`]): a request
 //! the lockfile already answered gets that answer again, and only what the
 //! manifest newly asks for is answered by the registry.
 
+mod ahead;
+
 use std::collections::{BTreeMap, BTreeSet};
-use std::convert::Infallible;
 use std::fmt;
 use std::sync::Arc;
 
 use crate::integrity::Integrity;
-use crate::manifest::{DependencyClass, Manifest, Spec};
+use crate::manifest::{DependencyClass, Manifest, Requirement, Spec};
 use crate::name::is_package_name;
-use crate::parallel;
+use crate::parallel::{self, Line};
+use crate::platform::Platform;
 use crate::progress::{Progress, Silent};
 use crate::registry::{Packument, Registry, RegistryError, VersionMetadata};
 use crate::semver::{Range, Version};
+use ahead::Ahead;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ResolveError {
@@ -207,7 +211,7 @@ pub struct ResolveOptions {
     /// The root project's `devDependencies` are installed; a dependency's are
     /// never installed, which is what keeps a tree from exploding.
     pub include_development: bool,
-    /// How many packuments to fetch at once ahead of each breadth-first level.
+    /// How many packuments to fetch at once ahead of being asked for them.
     /// One fetches nothing ahead, which exists so a test can hold the two to
     /// the same answer.
     pub concurrent_requests: usize,
@@ -275,19 +279,54 @@ pub fn resolve_from(
     seed: &Seed<'_>,
     progress: &dyn Progress,
 ) -> Result<Resolution, ResolveError> {
-    Resolver {
+    let line = Line::new(options.concurrent_requests);
+    resolve_onto(registry, root, options, seed, progress, &line, None)
+}
+
+/// What to do with a package as soon as it is selected, for a caller that
+/// has a use for its contents before the resolve is over.
+pub(crate) struct Selected<'a> {
+    /// Told of each package once, if this platform and the requirements that
+    /// are being installed reach it. An estimate, short of the final plan:
+    /// one can turn out not to be placed, and one can be missed.
+    pub told: &'a dyn Fn(&ResolvedPackage),
+    pub platform: &'a Platform,
+    pub include_development: bool,
+}
+
+/// [`resolve_from`], making its requests in `line` with the caller's own.
+pub(crate) fn resolve_onto(
+    registry: &dyn Registry,
+    root: &Manifest,
+    options: &ResolveOptions,
+    seed: &Seed<'_>,
+    progress: &dyn Progress,
+    line: &Line,
+    selected: Option<&Selected<'_>>,
+) -> Result<Resolution, ResolveError> {
+    let kept = Kept::of(seed, root, options);
+    let resolver = |ahead| Resolver {
         registry,
         progress,
+        ahead,
         selected: BTreeMap::new(),
         packages: BTreeMap::new(),
         expanded: BTreeSet::new(),
         skipped: Vec::new(),
         root_versions: BTreeMap::new(),
-        refused: BTreeMap::new(),
-        kept: Kept::of(seed, root, options),
-        pinned: &seed.pinned,
+        kept: &kept,
+        told: selected,
+        reached: BTreeSet::new(),
+    };
+    if options.concurrent_requests < 2 {
+        return resolver(None).run(root, options);
     }
-    .run(root, options)
+    let ahead = Ahead::new(registry, &kept, line, options.concurrent_requests);
+    std::thread::scope(|scope| {
+        let _walking = ahead.walking();
+        ahead.start(scope);
+        resolver(Some(&ahead)).run(root, options)
+    })
 }
 
 /// The version a package named on the command line installs at.
@@ -350,11 +389,16 @@ struct Kept<'a> {
     versions: BTreeMap<&'a str, BTreeSet<&'a Version>>,
     /// package -> the version a pinned root resolved it to.
     named: BTreeMap<String, Version>,
+    /// Root requirements the caller resolved, by name.
+    pinned: BTreeMap<String, Version>,
 }
 
 impl<'a> Kept<'a> {
     fn of(seed: &Seed<'a>, root: &Manifest, options: &ResolveOptions) -> Self {
-        let mut kept = Self::default();
+        let mut kept = Self {
+            pinned: seed.pinned.clone(),
+            ..Self::default()
+        };
         for requirement in root.installable(options.include_development) {
             let Some(version) = seed.pinned.get(&requirement.name) else {
                 continue;
@@ -403,11 +447,48 @@ impl<'a> Kept<'a> {
     fn package(&self, id: &PackageId) -> Option<&'a ResolvedPackage> {
         self.packages?.get(id)
     }
+
+    /// The versions of `package` the lockfile holds, lowest first.
+    fn versions_of(&self, package: &str) -> impl DoubleEndedIterator<Item = &'a Version> {
+        self.versions.get(package).into_iter().flatten().copied()
+    }
+
+    /// The version this request was already given: by the caller for a root
+    /// it resolved itself, or by the lockfile being replaced for a request
+    /// that lockfile answered and the manifest still makes.
+    fn answered(&self, request: &Request, range: Option<&Range>) -> Option<Version> {
+        if request.parent.is_none()
+            && let Some(pinned) = self.pinned.get(&request.name)
+        {
+            return Some(pinned.clone());
+        }
+        // Ahead of the lockfile's own answer: the package was named to get
+        // this version, and a dependent left on the old one would keep a
+        // second copy in the tree for no reason its range gives.
+        if let Some(range) = range
+            && let Some(named) = self.named.get(&request.package)
+            && range.satisfies(named)
+        {
+            return Some(named.clone());
+        }
+        let spec = request.spec.to_string();
+        match &request.parent {
+            None => self.roots.get(&(request.name.clone(), spec)).cloned(),
+            Some(parent) => self
+                .package(parent)?
+                .dependencies
+                .iter()
+                .find(|edge| edge.name == request.name && edge.spec == spec)
+                .map(|edge| edge.version.clone()),
+        }
+    }
 }
 
 struct Resolver<'a> {
     registry: &'a dyn Registry,
     progress: &'a dyn Progress,
+    /// Absent when nothing is to be fetched before it is asked for.
+    ahead: Option<&'a Ahead<'a>>,
     /// name -> versions chosen so far, highest last.
     selected: BTreeMap<String, BTreeSet<Version>>,
     packages: BTreeMap<PackageId, ResolvedPackage>,
@@ -417,14 +498,14 @@ struct Resolver<'a> {
     /// spec too, because a package can be both a dependency and a
     /// devDependency at different ranges.
     root_versions: BTreeMap<(String, String), Version>,
-    /// package -> the error a fetch ahead of its level came back with, held
-    /// until the sequential pass reaches that package.
-    refused: BTreeMap<String, RegistryError>,
-    kept: Kept<'a>,
-    pinned: &'a BTreeMap<String, Version>,
+    kept: &'a Kept<'a>,
+    told: Option<&'a Selected<'a>>,
+    /// What `told` has been told of.
+    reached: BTreeSet<PackageId>,
 }
 
 /// One unit of work: resolve `name @ spec`, requested by `parent`.
+#[derive(Clone)]
 struct Request {
     parent: Option<PackageId>,
     /// What the dependent calls it.
@@ -433,23 +514,21 @@ struct Request {
     package: String,
     spec: Spec,
     optional: bool,
+    /// Asked for by the project's own `devDependencies`.
+    development: bool,
 }
 
 impl Request {
     /// Refuses a name that isn't one. `name` becomes a directory in
     /// `node_modules` and `package` a path on the registry, and both come from
     /// a manifest somebody else wrote
-    fn new(
-        parent: Option<PackageId>,
-        name: String,
-        spec: Spec,
-        optional: bool,
-    ) -> Result<Self, ResolveError> {
+    fn of(parent: Option<&PackageId>, requirement: &Requirement) -> Result<Self, ResolveError> {
+        let Requirement { name, spec, class } = requirement;
         let package = match &spec {
             Spec::Alias { package, .. } => package.clone(),
             _ => name.clone(),
         };
-        for candidate in [&name, &package] {
+        for candidate in [name, &package] {
             if !is_package_name(candidate) {
                 return Err(ResolveError::InvalidName {
                     name: candidate.clone(),
@@ -457,11 +536,12 @@ impl Request {
             }
         }
         Ok(Self {
-            parent,
-            name,
+            parent: parent.cloned(),
+            name: name.clone(),
             package,
-            spec,
-            optional,
+            spec: spec.clone(),
+            optional: class.tolerates_absence(),
+            development: *class == DependencyClass::Development,
         })
     }
 }
@@ -476,6 +556,15 @@ enum Need {
     Settled,
     /// A version is about to be chosen from it.
     Current,
+}
+
+impl Need {
+    fn of(self, registry: &dyn Registry, package: &str) -> Result<Arc<Packument>, RegistryError> {
+        match self {
+            Self::Settled => registry.settled_packument(package),
+            Self::Current => registry.packument(package),
+        }
+    }
 }
 
 /// The range a request is answered within. A tag has none.
@@ -498,12 +587,7 @@ impl<'a> Resolver<'a> {
         let mut requirements = Vec::new();
 
         for requirement in root.installable(options.include_development) {
-            let request = Request::new(
-                None,
-                requirement.name.clone(),
-                requirement.spec.clone(),
-                requirement.class.tolerates_absence(),
-            )?;
+            let request = Request::of(None, requirement)?;
             requirements.push(RequirementRecord {
                 class: requirement.class,
                 name: requirement.name.clone(),
@@ -520,23 +604,30 @@ impl<'a> Resolver<'a> {
         // level collected behind it: the order a single first-in, first-out
         // queue would give.
         let mut known = 0;
+        if let Some(ahead) = self.ahead {
+            ahead.ask(&level);
+        }
         while !level.is_empty() {
-            let unseen = self.fetch_ahead(&level, options.concurrent_requests);
             // Each name nothing has selected yet is about to add a package.
             // A second version of a name already selected adds one too, and
             // only shows once it is chosen, hence the `max` in the loop.
             // Held to its own high-water mark so the total never steps back
             // while the count is still climbing.
-            known = known.max(self.packages.len() + unseen);
+            known = known.max(self.packages.len() + self.unseen(&level));
 
             for request in std::mem::take(&mut level) {
                 let selected = self.select(&request)?;
                 let settled = self.packages.len();
+                if let Some(ahead) = self.ahead {
+                    known = known.max(ahead.found());
+                }
                 self.progress.resolving(settled, known.max(settled));
                 let Some(version) = selected else {
                     continue;
                 };
                 let id = PackageId::new(request.package.clone(), version);
+
+                self.tell(&request, &id);
 
                 if request.parent.is_none() {
                     self.root_versions.insert(
@@ -571,13 +662,14 @@ impl<'a> Resolver<'a> {
                 if !self.expanded.insert(id.clone()) {
                     continue;
                 }
+                let first = level.len();
                 for requirement in self.dependencies_of(&id)? {
-                    level.push(Request::new(
-                        Some(id.clone()),
-                        requirement.name,
-                        requirement.spec,
-                        requirement.class.tolerates_absence(),
-                    )?);
+                    level.push(Request::of(Some(&id), &requirement)?);
+                }
+                // Most of these it has been through. The ones it hasn't are
+                // where it guessed another version of this package.
+                if let Some(ahead) = self.ahead {
+                    ahead.ask(&level[first..]);
                 }
             }
         }
@@ -604,71 +696,42 @@ impl<'a> Resolver<'a> {
         })
     }
 
-    /// Fetches, several at a time, the packuments this level is about to ask
-    /// for one at a time.
-    ///
-    /// Nothing is decided here. A packument that arrives is kept by the
-    /// registry, and an error is kept in `refused`, so the sequential pass
-    /// gets the answer it would have got by asking itself, without the wait
-    /// and without asking twice.
-    ///
-    /// Only packages nothing has selected yet are fetched. The first request
-    /// for one of those always asks the registry, so this never makes a
-    /// request the sequential pass would not have made. A package every
-    /// request in the level would answer from the lockfile is asked for the
-    /// way the sequential pass will ask for it, as settled.
-    ///
-    /// Returns how many such packages the level names, fetched ahead or not.
-    fn fetch_ahead(&mut self, level: &[Request], threads: usize) -> usize {
-        let mut wanted: BTreeMap<&str, Need> = BTreeMap::new();
-        for request in level {
-            if matches!(request.spec, Spec::Unsupported(_))
-                || self.selected.contains_key(&request.package)
-            {
-                continue;
-            }
-            let need = match self.answered(request, range_of(&request.spec)) {
-                Some(_) => Need::Settled,
-                None => Need::Current,
-            };
-            wanted
-                .entry(request.package.as_str())
-                .and_modify(|wanted| *wanted = (*wanted).max(need))
-                .or_insert(need);
-        }
-        let wanted: Vec<(&str, Need)> = wanted.into_iter().collect();
-        let threads = threads.min(wanted.len());
-        if threads < 2 {
-            return wanted.len();
-        }
-
-        let registry = self.registry;
-        let Ok(refused) = parallel::each(
-            &wanted,
-            threads,
-            Vec::new,
-            |(package, need), refused: &mut Vec<(String, RegistryError)>| {
-                let fetched = match need {
-                    Need::Settled => registry.settled_packument(package),
-                    Need::Current => registry.packument(package),
-                };
-                if let Err(error) = fetched {
-                    refused.push(((*package).to_string(), error));
-                }
-                Ok::<(), Infallible>(())
-            },
-        );
-        self.refused.extend(refused.into_iter().flatten());
-        wanted.len()
+    /// How many packages this level names that nothing has selected yet.
+    fn unseen(&self, level: &[Request]) -> usize {
+        level
+            .iter()
+            .filter(|request| {
+                !matches!(request.spec, Spec::Unsupported(_))
+                    && !self.selected.contains_key(&request.package)
+            })
+            .map(|request| request.package.as_str())
+            .collect::<BTreeSet<&str>>()
+            .len()
     }
 
-    fn packument(&mut self, package: &str, need: Need) -> Result<Arc<Packument>, RegistryError> {
-        if let Some(error) = self.refused.remove(package) {
-            return Err(error);
+    /// Passes `id` on to whoever wants packages as they are selected, if
+    /// `request` is a way to it that this install will follow.
+    fn tell(&mut self, request: &Request, id: &PackageId) {
+        let Some(selected) = self.told else {
+            return;
+        };
+        let followed = match &request.parent {
+            Some(parent) => self.reached.contains(parent),
+            None => selected.include_development || !request.development,
+        };
+        let package = &self.packages[id];
+        if followed
+            && selected.platform.supports(&package.os, &package.cpu)
+            && self.reached.insert(id.clone())
+        {
+            (selected.told)(package);
         }
-        match need {
-            Need::Settled => self.registry.settled_packument(package),
-            Need::Current => self.registry.packument(package),
+    }
+
+    fn packument(&self, package: &str, need: Need) -> Result<Arc<Packument>, RegistryError> {
+        match self.ahead {
+            Some(ahead) => ahead.packument(package, need),
+            None => need.of(self.registry, package),
         }
     }
 
@@ -694,7 +757,7 @@ impl<'a> Resolver<'a> {
         // run selected first, and a lockfile seeded with itself would stop
         // coming back the same.
         let mut packument = None;
-        if let Some(version) = self.answered(request, range.as_ref()) {
+        if let Some(version) = self.kept.answered(request, range.as_ref()) {
             let selected = self
                 .selected
                 .get(&request.package)
@@ -745,9 +808,7 @@ impl<'a> Resolver<'a> {
         // share.
         let kept = range.as_ref().and_then(|range| {
             self.kept
-                .versions
-                .get(request.package.as_str())?
-                .iter()
+                .versions_of(&request.package)
                 .rev()
                 .filter(|version| range.satisfies(version))
                 .find_map(|version| packument.version(version))
@@ -780,37 +841,6 @@ impl<'a> Resolver<'a> {
         Ok(Some(self.record(request, metadata)))
     }
 
-    /// The version this request was already given: by the caller for a root
-    /// it resolved itself, or by the lockfile being replaced for a request
-    /// that lockfile answered and the manifest still makes.
-    fn answered(&self, request: &Request, range: Option<&Range>) -> Option<Version> {
-        if request.parent.is_none()
-            && let Some(pinned) = self.pinned.get(&request.name)
-        {
-            return Some(pinned.clone());
-        }
-        // Ahead of the lockfile's own answer: the package was named to get
-        // this version, and a dependent left on the old one would keep a
-        // second copy in the tree for no reason its range gives.
-        if let Some(range) = range
-            && let Some(named) = self.kept.named.get(&request.package)
-            && range.satisfies(named)
-        {
-            return Some(named.clone());
-        }
-        let spec = request.spec.to_string();
-        match &request.parent {
-            None => self.kept.roots.get(&(request.name.clone(), spec)).cloned(),
-            Some(parent) => self
-                .kept
-                .package(parent)?
-                .dependencies
-                .iter()
-                .find(|edge| edge.name == request.name && edge.spec == spec)
-                .map(|edge| edge.version.clone()),
-        }
-    }
-
     /// The packument a request is answered from, or `None` once an optional
     /// dependency the registry does not have is recorded as skipped.
     fn packument_for(
@@ -831,7 +861,7 @@ impl<'a> Resolver<'a> {
     fn record(&mut self, request: &Request, metadata: VersionMetadata) -> Version {
         let version = metadata.version.clone();
         let id = PackageId::new(request.package.clone(), version.clone());
-        let kept = &self.kept;
+        let kept = self.kept;
         self.packages
             .entry(id.clone())
             .or_insert_with(|| match kept.package(&id) {

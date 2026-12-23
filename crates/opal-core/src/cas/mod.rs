@@ -5,15 +5,21 @@
 //!
 //! ```text
 //! <root>/CAS_VERSION            layout version, so a future change is loud
-//! <root>/objects/ab/cd/abcd...  object, sharded by the first four hex chars
+//! <root>/objects/ab/abcd...     object, sharded by the first two hex chars
 //! <root>/tmp/obj-<pid>-...tmp   in-flight writes, and orphans left by kills
 //! ```
 //!
-//! Two shard levels of two hex characters give 65,536 buckets, which keeps
-//! directory sizes reasonable at millions of objects — a flat or single-level
-//! layout degrades on ext4 and HFS+ well before that. The filename is the full
-//! hex digest rather than the usual git-style remainder, so an object carries
-//! its own key: [`Cas::audit`] needs no side table to check content against key.
+//! 256 shards hold a million objects at 4,000 to a directory, which every
+//! filesystem opal runs on indexes. The filename is the full hex digest rather
+//! than the usual git-style remainder, so an object carries its own key:
+//! [`Cas::audit`] needs no side table to check content against key.
+//!
+//! Up to 0.5.0 there was a second level, `objects/ab/cd/abcd...`, and storing
+//! the 18,700 files of a Next.js app made 16,500 directories for them, which
+//! was about as much work as the files. Objects are still found there
+//! ([`Cas::find`]), and nothing is stored there any more. The layout version
+//! is the same because either build can use what the other left: an older one
+//! doesn't see what is stored the new way, and downloads it again.
 //!
 //! # What the store promises
 //!
@@ -159,7 +165,7 @@ impl Batch<'_> {
     pub fn put(&self, bytes: &[u8]) -> Result<ContentHash> {
         let hash = ContentHash::of(bytes);
         if !self.cas.contains(&hash) {
-            self.add(self.cas.stage(TMP_BATCH, bytes)?);
+            self.add(self.cas.stage_bytes(TMP_BATCH, bytes, hash)?);
         }
         Ok(hash)
     }
@@ -215,14 +221,56 @@ impl Cas {
         &self.tmp
     }
 
-    /// Where an object lives, whether or not it exists.
+    /// Where an object is stored, whether or not it exists.
     pub fn object_path(&self, hash: &ContentHash) -> PathBuf {
+        let hex = hash.to_hex();
+        self.objects.join(&hex[0..2]).join(&hex)
+    }
+
+    /// Where 0.5.0 and earlier stored it.
+    fn old_object_path(&self, hash: &ContentHash) -> PathBuf {
         let hex = hash.to_hex();
         self.objects.join(&hex[0..2]).join(&hex[2..4]).join(&hex)
     }
 
+    /// Does `action` with the file an object is in, wherever that is: where
+    /// objects are stored now, and if there is none there, where they were.
+    pub fn find<T>(
+        &self,
+        hash: &ContentHash,
+        action: impl Fn(&Path) -> io::Result<T>,
+    ) -> Result<T> {
+        let path = self.object_path(hash);
+        let absent = |source: &io::Error| source.kind() == io::ErrorKind::NotFound;
+        match action(&path) {
+            Err(source) if absent(&source) => {
+                action(&self.old_object_path(hash)).map_err(|source| {
+                    if absent(&source) {
+                        CasError::Missing { hash: *hash }
+                    } else {
+                        CasError::io(path, source)
+                    }
+                })
+            }
+            outcome => outcome.map_err(|source| CasError::io(path, source)),
+        }
+    }
+
     pub fn contains(&self, hash: &ContentHash) -> bool {
-        self.object_path(hash).is_file()
+        self.object_path(hash).is_file() || self.old_object_path(hash).is_file()
+    }
+
+    /// Removes an object, from wherever it is. One already gone is no error.
+    pub fn remove(&self, hash: &ContentHash) -> Result<()> {
+        for path in [self.object_path(hash), self.old_object_path(hash)] {
+            match fs::remove_file(&path) {
+                Err(source) if source.kind() != io::ErrorKind::NotFound => {
+                    return Err(CasError::io(path, source));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// Stores bytes, returning their hash.
@@ -235,7 +283,8 @@ impl Cas {
         if self.contains(&hash) {
             return Ok(hash);
         }
-        self.put_reader(bytes)
+        self.publish(vec![self.stage_bytes(TMP_OBJECT, bytes, hash)?])?;
+        Ok(hash)
     }
 
     /// Stores a file's contents without loading the whole file into memory.
@@ -286,25 +335,27 @@ impl Cas {
             }
         }
 
-        seal(temp.file_mut())
-            .and_then(|()| sync::written(temp.file_mut()))
+        finish(temp, hasher.finish())
+    }
+
+    /// [`Self::stage`], for bytes in memory whose hash is `hash`.
+    fn stage_bytes(&self, prefix: &str, bytes: &[u8], hash: ContentHash) -> Result<Staged> {
+        let mut temp =
+            TempFile::create(&self.tmp, prefix).map_err(|e| CasError::io(&self.tmp, e))?;
+        temp.file_mut()
+            .write_all(bytes)
             .map_err(|source| CasError::io(temp.path(), source))?;
-        // A package can have more files than a process may have open.
-        temp.close();
-        Ok(Staged {
-            temp,
-            hash: hasher.finish(),
-        })
+        fault::checkpoint(FAULT_MID_WRITE);
+        finish(temp, hash)
     }
 
     /// Makes staged objects durable, then renames each to its key.
     fn publish(&self, staged: Vec<Staged>) -> Result<()> {
         // Identical content may have been stored since; its temp file drops
         // away, and there may be nothing left to sync.
-        let staged: Vec<Staged> = staged
-            .into_iter()
-            .filter(|object| !self.contains(&object.hash))
-            .collect();
+        let staged = shared_out(staged, |object| {
+            Ok((!self.contains(&object.hash)).then_some(object))
+        })?;
         if staged.is_empty() {
             return Ok(());
         }
@@ -312,11 +363,12 @@ impl Cas {
             .sync(staged.iter().map(|object| object.temp.path()))
             .map_err(|source| CasError::io(&self.tmp, source))?;
         fault::checkpoint(FAULT_BEFORE_RENAME);
-        for Staged { temp, hash } in staged {
+        shared_out(staged, |Staged { temp, hash }| {
             let target = self.object_path(&hash);
             temp.persist_unsynced(&target)
                 .map_err(|source| CasError::io(&target, source))?;
-        }
+            Ok(None::<()>)
+        })?;
         Ok(())
     }
 
@@ -345,37 +397,20 @@ impl Cas {
     /// Does not re-hash: objects are verified on the way in and immutable
     /// afterwards. Use [`Cas::verify`] or [`Cas::audit`] to check the store.
     pub fn read(&self, hash: &ContentHash) -> Result<Vec<u8>> {
-        let path = self.object_path(hash);
-        fs::read(&path).map_err(|source| match source.kind() {
-            io::ErrorKind::NotFound => CasError::Missing { hash: *hash },
-            _ => CasError::io(path, source),
-        })
+        self.find(hash, |path| fs::read(path))
     }
 
     pub fn open_object(&self, hash: &ContentHash) -> Result<File> {
-        let path = self.object_path(hash);
-        File::open(&path).map_err(|source| match source.kind() {
-            io::ErrorKind::NotFound => CasError::Missing { hash: *hash },
-            _ => CasError::io(path, source),
-        })
+        self.find(hash, |path| File::open(path))
     }
 
     pub fn size_of(&self, hash: &ContentHash) -> Result<u64> {
-        let path = self.object_path(hash);
-        let metadata = fs::metadata(&path).map_err(|source| match source.kind() {
-            io::ErrorKind::NotFound => CasError::Missing { hash: *hash },
-            _ => CasError::io(path, source),
-        })?;
-        Ok(metadata.len())
+        Ok(self.find(hash, |path| fs::metadata(path))?.len())
     }
 
     /// Re-hashes one object and checks it against its key.
     pub fn verify(&self, hash: &ContentHash) -> Result<()> {
-        let path = self.object_path(hash);
-        let actual = ContentHash::of_file(&path).map_err(|source| match source.kind() {
-            io::ErrorKind::NotFound => CasError::Missing { hash: *hash },
-            _ => CasError::io(path, source),
-        })?;
+        let actual = self.find(hash, ContentHash::of_file)?;
         if actual == *hash {
             Ok(())
         } else {
@@ -395,26 +430,15 @@ impl Cas {
     /// good copy, and [`CasError::Corrupt`] is returned. Removing it leaves
     /// alone every project that hardlinks it; they keep the changed inode.
     pub fn check(&self, hash: &ContentHash) -> Result<()> {
-        let path = self.object_path(hash);
-        let metadata = fs::symlink_metadata(&path).map_err(|source| match source.kind() {
-            io::ErrorKind::NotFound => CasError::Missing { hash: *hash },
-            _ => CasError::io(&path, source),
-        })?;
+        let metadata = self.find(hash, |path| fs::symlink_metadata(path))?;
         if is_sealed(&metadata) {
             return Ok(());
         }
         match self.verify(hash) {
-            Ok(()) => File::open(&path)
-                .and_then(|file| seal(&file))
-                .map_err(|source| CasError::io(&path, source)),
+            Ok(()) => self.find(hash, |path| seal(&File::open(path)?)),
             Err(error @ CasError::Corrupt { .. }) => {
-                match fs::remove_file(&path) {
-                    // Another thread found it first.
-                    Err(source) if source.kind() != io::ErrorKind::NotFound => {
-                        return Err(CasError::io(&path, source));
-                    }
-                    _ => {}
-                }
+                // Another thread may have found it first.
+                self.remove(hash)?;
                 Err(error)
             }
             Err(error) => Err(error),
@@ -479,21 +503,20 @@ impl Cas {
             }
             for inner in read_dir(&outer.path())? {
                 let inner = inner?;
-                if !inner.path().is_dir() {
-                    scan.strays.push(inner.path());
-                    continue;
-                }
-                for object in read_dir(&inner.path())? {
-                    let object = object?;
-                    let path = object.path();
-                    match classify_object(&path, &outer.file_name(), &inner.file_name()) {
-                        Some(hash) => scan.hashes.push(hash),
-                        None => scan.strays.push(path),
+                let path = inner.path();
+                // Up to 0.5.0, a second level.
+                if path.is_dir() {
+                    for object in read_dir(&path)? {
+                        scan.add(object?.path(), &self.objects);
                     }
+                } else {
+                    scan.add(path, &self.objects);
                 }
             }
         }
         scan.hashes.sort();
+        // One that two versions of opal both stored is one object.
+        scan.hashes.dedup();
         scan.strays.sort();
         Ok(scan)
     }
@@ -526,6 +549,15 @@ struct Scan {
     strays: Vec<PathBuf>,
 }
 
+impl Scan {
+    fn add(&mut self, path: PathBuf, objects: &Path) {
+        match classify_object(&path, objects) {
+            Some(hash) => self.hashes.push(hash),
+            None => self.strays.push(path),
+        }
+    }
+}
+
 /// What [`Cas::audit`] found.
 #[derive(Debug, Default)]
 pub struct AuditReport {
@@ -548,12 +580,8 @@ impl AuditReport {
     }
 }
 
-/// Returns the hash if `path` is a validly named object in the right shard.
-fn classify_object(
-    path: &Path,
-    outer: &std::ffi::OsStr,
-    inner: &std::ffi::OsStr,
-) -> Option<ContentHash> {
+/// Returns the hash if `path` is a validly named object where one belongs.
+fn classify_object(path: &Path, objects: &Path) -> Option<ContentHash> {
     if !path.is_file() {
         return None;
     }
@@ -564,13 +592,61 @@ fn classify_object(
     let hash = ContentHash::parse_hex(name).ok()?;
     // An object filed under the wrong shard would be invisible to lookups, so
     // it counts as a stray rather than a member of the store.
-    (outer.to_str() == Some(&name[0..2]) && inner.to_str() == Some(&name[2..4])).then_some(hash)
+    let shard = objects.join(&name[0..2]);
+    let parent = path.parent()?;
+    (parent == shard || parent == shard.join(&name[2..4])).then_some(hash)
 }
 
 fn read_dir(path: &Path) -> Result<impl Iterator<Item = Result<fs::DirEntry>> + use<>> {
     let entries = fs::read_dir(path).map_err(|source| CasError::io(path, source))?;
     let path = path.to_path_buf();
     Ok(entries.map(move |entry| entry.map_err(|source| CasError::io(&path, source))))
+}
+
+/// How many objects are worth a thread of their own to name. All but a few
+/// packages have fewer files than this, and `next` has 9,700.
+const OBJECTS_PER_THREAD: usize = 512;
+
+/// `work` on each item, on several threads when there are many, and what it
+/// returned that was something.
+fn shared_out<T: Send, U: Send>(
+    mut items: Vec<T>,
+    work: impl Fn(T) -> Result<Option<U>> + Sync,
+) -> Result<Vec<U>> {
+    let work = |items: Vec<T>| -> Result<Vec<U>> {
+        items
+            .into_iter()
+            .filter_map(|item| work(item).transpose())
+            .collect()
+    };
+    if items.len() <= OBJECTS_PER_THREAD {
+        return work(items);
+    }
+    let threads = std::thread::available_parallelism().map_or(4, |count| count.get().min(8));
+    let share = items.len().div_ceil(threads).max(OBJECTS_PER_THREAD);
+    std::thread::scope(|scope| {
+        let mut running = Vec::new();
+        while !items.is_empty() {
+            let rest = items.split_off(share.min(items.len()));
+            let these = std::mem::replace(&mut items, rest);
+            running.push(scope.spawn(|| work(these)));
+        }
+        let mut done = Vec::new();
+        for thread in running {
+            done.extend(thread.join().expect("a worker panicked")?);
+        }
+        Ok(done)
+    })
+}
+
+/// Seals a file whose bytes are all written, and closes it.
+fn finish(mut temp: TempFile, hash: ContentHash) -> Result<Staged> {
+    seal(temp.file_mut())
+        .and_then(|()| sync::written(temp.file_mut()))
+        .map_err(|source| CasError::io(temp.path(), source))?;
+    // A package can have more files than a process may have open.
+    temp.close();
+    Ok(Staged { temp, hash })
 }
 
 /// Read-only, with the sealed modification time. Both are set through the open
@@ -634,14 +710,76 @@ mod tests {
         assert!(cas.temp_files().unwrap().is_empty());
     }
 
+    /// More than one thread's share, some of it stored already and some of it
+    /// twice in the batch.
+    #[test]
+    fn test_a_large_batch_is_stored_whole() {
+        let (_dir, cas) = store();
+        let contents = |index: usize| format!("object {}", index % 1500).into_bytes();
+        for index in (0..1500).step_by(7) {
+            cas.put(&contents(index)).unwrap();
+        }
+        let batch = cas.batch();
+        let hashes: Vec<ContentHash> = (0..2000)
+            .map(|index| batch.put(&contents(index)).unwrap())
+            .collect();
+        batch.commit().unwrap();
+
+        for (index, hash) in hashes.iter().enumerate() {
+            assert_eq!(cas.read(hash).unwrap(), contents(index));
+            cas.check(hash).unwrap();
+        }
+        assert_eq!(cas.object_hashes().unwrap().len(), 1500);
+        assert!(cas.temp_files().unwrap().is_empty());
+    }
+
     #[test]
     fn test_object_is_sharded_by_key_prefix() {
         let (_dir, cas) = store();
         let hash = cas.put(b"shard me").unwrap();
         let hex = hash.to_hex();
         let path = cas.object_path(&hash);
-        assert!(path.ends_with(format!("{}/{}/{hex}", &hex[0..2], &hex[2..4])));
+        assert!(path.ends_with(format!("{}/{hex}", &hex[0..2])));
         assert!(path.is_file());
+    }
+
+    /// A store 0.5.0 left has its objects a directory further down. They are
+    /// as good as any, and everything that can be asked of one still can.
+    #[test]
+    fn test_an_object_where_0_5_0_stored_it_is_still_in_the_store() {
+        let (_dir, cas) = store();
+        let old = |bytes: &[u8]| {
+            let hash = cas.put(bytes).unwrap();
+            let path = cas.old_object_path(&hash);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::rename(cas.object_path(&hash), &path).unwrap();
+            (hash, path)
+        };
+        let (hash, path) = old(b"stored by 0.5.0");
+
+        assert!(cas.contains(&hash));
+        assert_eq!(cas.read(&hash).unwrap(), b"stored by 0.5.0");
+        assert_eq!(cas.size_of(&hash).unwrap(), 15);
+        cas.check(&hash).unwrap();
+        assert_eq!(cas.put(b"stored by 0.5.0").unwrap(), hash);
+        assert!(!cas.object_path(&hash).exists(), "it is not stored twice");
+        let report = cas.audit().unwrap();
+        assert!(report.is_clean(), "{report:?}");
+        assert_eq!(report.objects, 1);
+
+        // Changed, it is found out and removed, and stored the new way.
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, b"changed").unwrap();
+        assert!(matches!(cas.check(&hash), Err(CasError::Corrupt { .. })));
+        assert!(!cas.contains(&hash));
+        cas.put(b"stored by 0.5.0").unwrap();
+        assert!(cas.object_path(&hash).is_file());
+
+        // And one nothing uses is collected.
+        let (unused, _) = old(b"unused");
+        let live = std::collections::BTreeSet::from([hash]);
+        gc::collect(&cas, &live, &gc::GcOptions::default()).unwrap();
+        assert!(cas.contains(&hash) && !cas.contains(&unused));
     }
 
     #[test]

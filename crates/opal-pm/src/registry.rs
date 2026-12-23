@@ -20,6 +20,10 @@ use opal_core::fault::{self, FaultPoint};
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
+use ureq::config::Config;
+use ureq::http::Uri;
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
 use crate::integrity::Integrity;
 use crate::manifest::Manifest;
@@ -72,6 +76,8 @@ pub enum RegistryError {
     Insecure { url: String },
     #[error("{url}: the response is larger than {limit} bytes, the most opal accepts")]
     TooLarge { url: String, limit: u64 },
+    #[error("{url}: the download was no longer needed")]
+    Abandoned { url: String },
     /// `package` is `name@version`, one string, which keeps this error, and
     /// every error that carries it, small.
     #[error(
@@ -96,6 +102,17 @@ pub trait BodyObserver: Sync {
 
     /// `bytes` more of the body are here.
     fn received(&self, bytes: u64);
+
+    /// [`Self::received`], for one that has a use for the bytes themselves.
+    fn arrived(&self, bytes: &[u8]) {
+        self.received(bytes.len() as u64);
+    }
+
+    /// Whether nobody wants the rest. Asked as the body is read, which then
+    /// ends with [`RegistryError::Abandoned`].
+    fn abandoned(&self) -> bool {
+        false
+    }
 }
 
 /// One request to whatever is standing in for the network.
@@ -152,6 +169,46 @@ pub trait Transport: Send + Sync {
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Looks each host up once.
+///
+/// `ureq` asks for a host's address before every request, whether or not it
+/// then opens a connection, and an install makes 800 requests of one host. A
+/// lookup is a round trip to a name server, which can be slower than the
+/// registry is. The answer is kept for as long as the process runs: an
+/// install is minutes at most.
+#[derive(Debug, Default)]
+struct Addresses {
+    lookup: DefaultResolver,
+    /// Held during a lookup, so that the first requests, which all start at
+    /// once, share it.
+    known: Mutex<HashMap<String, ResolvedSocketAddrs>>,
+}
+
+impl Resolver for Addresses {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let host = uri
+            .scheme()
+            .zip(uri.authority())
+            .and_then(|(scheme, authority)| DefaultResolver::host_and_port(scheme, authority));
+        let Some(host) = host else {
+            return self.lookup.resolve(uri, config, timeout);
+        };
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(addresses) = known.get(&host) {
+            return Ok(addresses.clone());
+        }
+        // A failure is not kept: the request is retried, and asks again.
+        let addresses = self.lookup.resolve(uri, config, timeout)?;
+        known.insert(host, addresses.clone());
+        Ok(addresses)
+    }
+}
+
 /// `https://` through `ureq`, `file://` straight off the disk.
 pub struct HttpTransport {
     agent: ureq::Agent,
@@ -183,7 +240,7 @@ impl HttpTransport {
             .max_idle_connections_per_host(parallel::REQUESTS)
             .build();
         Self {
-            agent: ureq::Agent::new_with_config(config),
+            agent: ureq::Agent::with_parts(config, DefaultConnector::new(), Addresses::default()),
         }
     }
 }
@@ -1014,7 +1071,12 @@ fn read_chunked(
         }
         bytes.extend_from_slice(&buffer[..read]);
         if let Some(observer) = observer {
-            observer.received(read as u64);
+            observer.arrived(&buffer[..read]);
+            if observer.abandoned() {
+                return Err(RegistryError::Abandoned {
+                    url: url.to_string(),
+                });
+            }
         }
         if first {
             first = false;
