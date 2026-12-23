@@ -11,6 +11,7 @@ Opal against npm, pnpm, yarn, and bun, each installing the same `package.json`. 
 - [Results: 2026-09-26, opal 0.3.0](#results-2026-09-26-opal-030)
 - [Reproducing](#reproducing)
 - [The kill test](#the-kill-test)
+- [Syncing the store: before and after](#syncing-the-store-before-and-after)
 - [Concurrent installs on one store](#concurrent-installs-on-one-store)
 - [The internal install benchmark](#the-internal-install-benchmark)
   - [Scaling: package count and peak memory](#scaling-package-count-and-peak-memory)
@@ -425,6 +426,19 @@ A kill that arrives after the install has exited tested nothing, so kills are co
 
 What it doesn't cover: a kill of the machine and not the process (power loss, where what reached the disk depends on fsync), a full disk, and two installs racing. The reference and the trials resolve minutes apart against a registry that can publish in between; a release inside a floating range would show up as a lockfile difference and is reported as a failed trial, not explained away.
 
+### Results: 2026-12-23, the 0.6.0 install path
+
+The same pod and the same day as the run below, with a local release build of the change described under [Syncing the store](#syncing-the-store-before-and-after). Every trial converged.
+
+| Project | Trials converged | Kills | Interrupted a running install | Resolving | Fetching | Linking | After it exited |
+|---|---|---|---|---|---|---|---|
+| express (65 packages, clean install 5.8s) | 60 of 60 | 116 | 83 | 59 | 24 | 0 | 33 |
+| Next.js (373 packages, clean install 16.1s) | 16 of 16 | 30 | 25 | 21 | 4 | 0 | 5 |
+
+Raw results: [`results/kill-express-20261223-183545.json`](./results/kill-express-20261223-183545.json), [`results/kill-next-20261223-184610.json`](./results/kill-next-20261223-184610.json).
+
+That is 108 kills that interrupted a running install, and a clean tree after every one: 399 with every run below. As everywhere here, the process is killed and not the machine. That a file is on the disk before it gets its name rests on the order of the calls in the code. No power-cut test has been run.
+
 ### Results: 2026-12-23, opal 0.5.0
 
 A Runpod CPU pod (cpu5c, 8 vCPU) with a slow disk, with the v0.5.0 release binary. Every trial converged.
@@ -483,6 +497,44 @@ python3 benchmarks/kill-test.py next --opal ~/opal-bench/opal --trials 12
 ```
 
 `--seed N` replays a run's delays. They are delays, not positions, so the same seed lands its kills in the same places only on a machine and network of the same speed. A failed trial's project and cache are left in the scratch directory (`--work`, default `/tmp/opal-kill-test`) to look at.
+
+## Syncing the store: before and after
+
+Up to 0.5.0, storing a file synced it, read it back, and synced its folder: 44,000 syncs for the Next.js app. Since then a package's files are written together, made durable by one sync that packages finishing together share, and only then given their names. Requests to the registry went from 16 at a time to 64 in the same change.
+
+**How to sync**, tried on the pod before choosing: 22,036 files, 380 packages, 529 MB, written by a small C program and nothing else.
+
+| Method | Time | Syncs |
+|---|---|---|
+| As in 0.5.0: each file, and its folder | 40.9s | 44,072 |
+| Each file once | 25–26s | |
+| All of a package's files started, then waited for | 13.4s | |
+| One `syncfs` shared by packages finishing together | 1.3–1.6s | 20–58 |
+| None | 1.1–1.4s | 0 |
+
+`syncfs` also waits for what other programs have written to that filesystem. With another program writing as fast as it could, it took 2.6–3.1s. macOS has no `syncfs`; there, each file gets a plain `fsync` and each package one `F_FULLFSYNC`. That path has been compiled and not timed.
+
+**Installs of the Next.js app**, 2026-12-23, the 0.5.0 release binary against a local release build of the change, taking turns. Medians, with min–max.
+
+| Where | Scenario | 0.5.0 | After | Rounds |
+|---|---|---|---|---|
+| Runpod cpu5c pod, slow disk | ci | 20.0s (19.8–21.0) | 5.0s (4.1–8.9) | 5 |
+| | cold | 30.9s (29.8–50.2) | 17.2s (14.0–20.9) | 5 |
+| Laptop | ci | 20.1s (19.7–21.7) | 17.2s (16.5–18.3) | 4 |
+| | cold | 27.9s (25.4–28.5) | 23.4s (22.3–29.5) | 4 |
+| Laptop through a relay, nothing added | ci | 19.2s (18.8–20.7) | 17.5s (16.8–18.3) | 3 |
+| | cold | 24.6s (24.2–27.0) | 21.1s (21.1–21.5) | 3 |
+| Laptop, 100 ms added | ci | 20.3s (19.8–20.9) | 16.8s (16.8–19.5) | 3 |
+| | cold | 27.8s (27.6–27.9) | 23.0s (22.5–23.4) | 3 |
+| Laptop, 150 ms added | ci | 22.2s (22.0–22.6) | 18.5s (17.8–18.7) | 3 |
+| | cold | 32.0s (30.2–33.4) | 24.8s (22.3–25.8) | 3 |
+
+- **On the slow disk the wait is gone:** the ci fetch went from 19.3s to 4.2s. What is left of a cold install there is resolving, 10–15s of it, which this doesn't touch.
+- **On the laptop the network is most of the time**, so the gain is smaller. It grows with distance: 3.5s on a cold install with nothing added, 7.2s with 150 ms.
+- **It costs memory.** A ci install on the pod peaked at 199–219 MB, from 157–169 MB.
+- **The result is the same.** `node_modules` was identical file for file, the lockfile too, and `opal cache verify` found nothing wrong.
+
+The added latency is a TCP relay that holds each direction's bytes back and limits nothing else. These timings were read from what `opal install` prints, so there are no raw sample files for them.
 
 ## Concurrent installs on one store
 
