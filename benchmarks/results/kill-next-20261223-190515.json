@@ -1,0 +1,255 @@
+{
+  "meta": {
+    "project": "next",
+    "date": "2026-12-23T18:56:56",
+    "host": "Linux 6.8.0-149-generic, 128 threads",
+    "seed": 446433388,
+    "trials": 12,
+    "opal_binary": {
+      "path": "/root/.opal/bin/opal",
+      "sha256": "876d77144072d2ce9e719ffe277994a8e8100a1c08bf8c9341d5ef4e9e7ac056"
+    },
+    "opal_version": "opal 0.5.0",
+    "clean_install_seconds": 55.124,
+    "reference_paths": 24159
+  },
+  "summary": {
+    "kills": 24,
+    "interrupted": 4,
+    "landed": {
+      "finished": 20,
+      "fetching": 4
+    },
+    "trials_converged": 12
+  },
+  "trials": [
+    {
+      "trial": 1,
+      "kills": [
+        {
+          "after_seconds": 57.085,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 2,
+      "kills": [
+        {
+          "after_seconds": 42.25,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 3,
+      "kills": [
+        {
+          "after_seconds": 46.981,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 12.921,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 63.12,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 4,
+      "kills": [
+        {
+          "after_seconds": 21.49,
+          "landed": "fetching"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 5,
+      "kills": [
+        {
+          "after_seconds": 11.042,
+          "landed": "fetching"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 6,
+      "kills": [
+        {
+          "after_seconds": 59.13,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 1.703,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 8.101,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 7,
+      "kills": [
+        {
+          "after_seconds": 23.579,
+          "landed": "fetching"
+        },
+        {
+          "after_seconds": 43.219,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 55.152,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 8,
+      "kills": [
+        {
+          "after_seconds": 25.873,
+          "landed": "fetching"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 9,
+      "kills": [
+        {
+          "after_seconds": 52.777,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 1.067,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 54.739,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 10,
+      "kills": [
+        {
+          "after_seconds": 55.661,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 42.331,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 11,
+      "kills": [
+        {
+          "after_seconds": 60.104,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 24.74,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 12,
+      "kills": [
+        {
+          "after_seconds": 41.838,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 43.318,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 12.326,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    }
+  ]
+}

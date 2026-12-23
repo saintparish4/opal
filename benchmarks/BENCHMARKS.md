@@ -3,6 +3,7 @@
 Opal against npm, pnpm, yarn, and bun, each installing the same `package.json`. The [README](../README.md#benchmarks) has the headline numbers. This file has the full method, min–max ranges, both machines, and how to reproduce every table. [`opal test`](#opal-test) against Jest, Vitest, bun test and node --test is at the end.
 
 - [Method](#method)
+- [Results: 2026-12-23, opal 0.5.0](#results-2026-12-23-opal-050)
 - [Results: 2026-10-06, opal 0.4.0](#results-2026-10-06-opal-040)
 - [Pre-release: 2026-10-05, the same source before the tag](#pre-release-2026-10-05-the-same-source-before-the-tag)
 - [Preliminary: 2026-10-04, all six scenarios and disk usage](#preliminary-2026-10-04-all-six-scenarios-and-disk-usage)
@@ -50,6 +51,67 @@ The two projects:
 - **express**: `{"dependencies": {"express": "^5"}}`, 68 packages.
 - **Next.js 16.3.2**: the `package.json` that `create-next-app@16.3.2` writes, inlined in the harness verbatim. Its caret ranges still float, so a later run can resolve newer versions.
 
+## Results: 2026-12-23, opal 0.5.0
+
+Tool versions: opal 0.5.0, npm 12.2.3, pnpm 12.30.1, yarn 1.22.22, bun 1.5.0, Node 24.19.0: the newest of each that day. Opal is the `opal-linux-x64` asset from the [v0.5.0 release](https://github.com/saintparish4/opal/releases/tag/v0.5.0); the SHA-256 of the `opal` inside it is `876d77144072d2ce9e719ffe277994a8e8100a1c08bf8c9341d5ef4e9e7ac056`. pnpm 12 is a native binary and was run as one, where the tables below ran pnpm 11 through Node.
+
+Laptop: AMD Ryzen 5 5625U (WSL limited to 8 of 12 threads), 16 GB RAM, Linux under WSL2, on mains power. Every scenario ran five times, and all 300 runs passed. These are the numbers the site's charts show. Raw samples: [`results/express-20261223-124749.json`](./results/express-20261223-124749.json), [`results/next-20261223-131608.json`](./results/next-20261223-131608.json).
+
+**express** (65 packages)
+
+| Tool | cold | ci | warm | ci-cached | noop | add |
+|---|---|---|---|---|---|---|
+| opal 0.5.0 | 940ms (847ms–1.15s) | 474ms (429ms–526ms) | 77ms (77ms–82ms) | 82ms (77ms–93ms) | 16ms (16ms–16ms) | 174ms (153ms–587ms) |
+| npm 12.2.3 | 1.59s (1.50s–2.17s) | 904ms (883ms–1.12s) | 576ms (551ms–718ms) | 566ms (551ms–761ms) | 338ms (332ms–419ms) | 495ms (474ms–852ms) |
+| pnpm 12.30.1 | 656ms (561ms–1.02s) | 596ms (522ms–743ms) | 91ms (82ms–117ms) | 93ms (88ms–107ms) | 21ms (16ms–21ms) | 205ms (200ms–286ms) |
+| yarn 1.22.22 | 1.40s (1.36s–2.05s) | 1.12s (1.06s–1.16s) | 467ms (449ms–482ms) | 465ms (439ms–545ms) | 215ms (215ms–230ms) | 556ms (521ms–1.03s) |
+| bun 1.5.0 | 359ms (330ms–710ms) | 159ms (154ms–175ms) | 36ms (35ms–36ms) | 36ms (32ms–43ms) | 6ms (6ms–6ms) | 92ms (87ms–221ms) |
+
+| Tool | node_modules | Cache | One project, with its cache | A second copy adds |
+|---|---|---|---|---|
+| opal 0.5.0 | 4.4 MB | 7.7 MB | 8.4 MB | 0.7 MB |
+| npm 12.2.3 | 4.4 MB | 2.2 MB | 6.5 MB | 4.4 MB |
+| pnpm 12.30.1 | 4.8 MB | 6.8 MB | 7.9 MB | 1.1 MB |
+| yarn 1.22.22 | 4.3 MB | 6.4 MB | 10.7 MB | 4.3 MB |
+| bun 1.5.0 | 4.3 MB | 4.8 MB | 5.3 MB | 0.5 MB |
+
+**Next.js 16.3.2** (362–379 packages, depending on the tool)
+
+| Tool | cold | ci | warm | ci-cached | noop | add |
+|---|---|---|---|---|---|---|
+| opal 0.5.0 | 26.32s (24.30s–29.47s) | 19.49s (18.85s–20.97s) | 1.32s (1.19s–2.61s) | 1.19s (1.07s–1.39s) | 98ms (92ms–118ms) | 561ms (515ms–10.07s) |
+| npm 12.2.3 | 28.84s (27.12s–32.92s) | 14.58s (13.78s–15.72s) | 12.04s (11.12s–12.19s) | 10.89s (10.31s–12.12s) | 556ms (529ms–586ms) | 682ms (662ms–964ms) |
+| pnpm 12.30.1 | 15.29s (14.63s–17.06s) | 14.14s (12.37s–15.75s) | 770ms (705ms–841ms) | 669ms (625ms–817ms) | 21ms (21ms–26ms) | 456ms (322ms–3.43s) |
+| yarn 1.22.22 | 50.78s (47.54s–54.84s) | 43.12s (41.07s–45.57s) | 6.43s (6.03s–6.61s) | 6.48s (5.64s–7.15s) | 296ms (280ms–316ms) | 2.56s (2.35s–3.26s) |
+| bun 1.5.0 | 14.23s (12.96s–16.02s) | 10.26s (10.02s–12.32s) | 410ms (382ms–447ms) | 441ms (375ms–459ms) | 11ms (11ms–87ms) | 97ms (87ms–199ms) |
+
+| Tool | node_modules | Cache | One project, with its cache | A second copy adds |
+|---|---|---|---|---|
+| opal 0.5.0 | 581.8 MB | 642.6 MB | 653.3 MB | 10.8 MB |
+| npm 12.2.3 | 470.2 MB | 112.2 MB | 582.4 MB | 470.2 MB |
+| pnpm 12.30.1 | 461.4 MB | 613.3 MB | 627.6 MB | 14.3 MB |
+| yarn 1.22.22 | 598.3 MB | 1958.8 MB | 2557.1 MB | 598.3 MB |
+| bun 1.5.0 | 468.8 MB | 471.3 MB | 479.7 MB | 8.4 MB |
+
+**Peak memory of a cold install**, three rounds each, measured separately with GNU time after the timings. The harness's own figures aren't used here: they can't read below the harness's own size, for the reason given under [Concurrent installs](#concurrent-installs-on-one-store), and in this run that was about 93 MB.
+
+| Tool | express | Next.js |
+|---|---|---|
+| opal 0.5.0 | 37 MB (36–37) | 526 MB (458–528) |
+| npm 12.2.3 | 162 MB (162–163) | 427 MB (412–478) |
+| pnpm 12.30.1 | 218 MB (203–223) | 494 MB (493–523) |
+| yarn 1.22.22 | 160 MB (160–160) | 712 MB (672–722) |
+| bun 1.5.0 | 24 MB (24–26) | 183 MB (180–203) |
+
+### What these show
+
+- **bun is faster than Opal in every scenario on both projects**, by 1.8× on a cold Next.js install and 3.2× on a reinstall.
+- **pnpm 12 is a different tool from pnpm 11.** Its median is ahead of Opal's in every Next.js scenario, a reinstall included (770ms against 1.32s), where pnpm 11 was 2.5× behind in October. On express Opal is ahead of it in every scenario but a cold install.
+- **Against npm:** Opal is 9× faster on a Next.js reinstall and 5.7× on a no-op. A cold Next.js install is level (26.32s against 28.84s, ranges overlapping). A ci install is 1.3× slower, 19.49s against 14.58s, and nearly all of it is the download.
+- **Adding a package:** Opal's first Next.js round took 10.07s and the rest about half a second. The first finds no registry metadata cached and fetches it for the whole tree; the median hides that round.
+- **Disk:** a second copy of the Next.js app costs 10.8 MB with Opal, 8.4 MB with bun and 14.3 MB with pnpm, against 470 MB with npm.
+- **Memory:** bun uses the least on both. Opal is second on express, and on Next.js it is fourth of the five: it keeps every package's metadata in memory while it resolves.
+
 ## Results: 2026-10-06, opal 0.4.0
 
 Tool versions: opal 0.4.0, npm 12.0.2, pnpm 11.21.0, yarn 1.22.22, bun 1.4.2, Node 24.19.0. Opal is the `opal-linux-x64` asset from the [v0.4.0 release](https://github.com/saintparish4/opal/releases/tag/v0.4.0), checked against its `SHA256SUMS`; the SHA-256 of the `opal` inside it is `61595255213c9aeb7ef54a29a33604dc37540bf19a60f0fe8c8ab84c7af94540`, and both machines ran that file. The npm, pnpm, and bun versions are the ones bun.com's own install chart names.
@@ -58,7 +120,7 @@ Each cell is the median, with min–max in parentheses. Each machine made 240 ru
 
 ### Laptop: AMD Ryzen 5 5625U (WSL limited to 8 of 12 threads), 16 GB RAM, Linux under WSL2
 
-These are the numbers the README and the site's charts show. Raw samples: [`results/express-20261006-000421.json`](./results/express-20261006-000421.json), [`results/next-20261006-002335.json`](./results/next-20261006-002335.json).
+Raw samples: [`results/express-20261006-000421.json`](./results/express-20261006-000421.json), [`results/next-20261006-002335.json`](./results/next-20261006-002335.json).
 
 **express** (68 packages)
 
@@ -363,6 +425,19 @@ A kill that arrives after the install has exited tested nothing, so kills are co
 
 What it doesn't cover: a kill of the machine and not the process (power loss, where what reached the disk depends on fsync), a full disk, and two installs racing. The reference and the trials resolve minutes apart against a registry that can publish in between; a release inside a floating range would show up as a lockfile difference and is reported as a failed trial, not explained away.
 
+### Results: 2026-12-23, opal 0.5.0
+
+A Runpod CPU pod (cpu5c, 8 vCPU) with a slow disk, with the v0.5.0 release binary. Every trial converged.
+
+| Project | Trials converged | Kills | Interrupted a running install | Resolving | Fetching | Linking | After it exited |
+|---|---|---|---|---|---|---|---|
+| express (65 packages, clean install 17.4s) | 60 of 60 | 129 | 35 | 27 | 8 | 0 | 94 |
+| Next.js (373 packages, clean install 55.1s) | 12 of 12 | 24 | 4 | 0 | 4 | 0 | 20 |
+
+Raw results: [`results/kill-express-20261223-185559.json`](./results/kill-express-20261223-185559.json), [`results/kill-next-20261223-190515.json`](./results/kill-next-20261223-190515.json).
+
+That is 39 kills that interrupted a running install, and a clean tree after every one: 291 against the public registry with the runs below. Most kills came too late to count. Kill times are drawn from the time the clean install took, and on this pod it happened to be far slower than the installs after it.
+
 ### Results: 2026-10-06, opal 0.4.0
 
 Laptop (AMD Ryzen 5 5625U, Linux under WSL2), with the v0.4.0 release binary, straight after the comparison above. Every trial converged.
@@ -418,7 +493,7 @@ python3 benchmarks/concurrent-installs.py express --opal ~/opal-bench/<build>/op
 python3 benchmarks/concurrent-installs.py next --opal ~/opal-bench/<build>/opal --n 1,2,4,8
 ```
 
-**Tarball requests per tarball** is 1.0 when each tarball was downloaded once for the whole run, and N when every install downloaded everything. **Peak memory** is each install's own, read through GNU time and summed. Read straight from `wait4` it would be wrong: on Linux, `exec` carries a parent's peak into its child's `ru_maxrss`, so every install would report at least the harness's own size (`/bin/true` started by a 500 MB process reads 511 MB). The figures in the tables above come from `wait4` too, and stand: `compare-pms.py`'s own size is about 11 MB, under every figure it reported.
+**Tarball requests per tarball** is 1.0 when each tarball was downloaded once for the whole run, and N when every install downloaded everything. **Peak memory** is each install's own, read through GNU time and summed. Read straight from `wait4` it would be wrong: on Linux, `exec` carries a parent's peak into its child's `ru_maxrss`, so every install would report at least the harness's own size (`/bin/true` started by a 500 MB process reads 511 MB). The figures in the tables from 0.4.0 and before come from `wait4` too, and stand: `compare-pms.py`'s own size was about 11 MB then, under every figure it reported.
 
 ### Results: 2026-10-15, master `3045ff6` (0.4.0 plus the v0.4.1 changes)
 

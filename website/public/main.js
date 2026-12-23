@@ -1,46 +1,46 @@
-// Medians from the 2026-10-06 section of benchmarks/BENCHMARKS.md (laptop, the
-// v0.4.0 release binary). Times in seconds; DISK is megabytes. Keep in step
+// Medians from the 2026-12-23 section of benchmarks/BENCHMARKS.md (laptop, the
+// v0.5.0 release binary). Times in seconds; DISK is megabytes. Keep in step
 // with that file.
 const TOOLS = [
-  { name: "opal", version: "v0.4.0" },
-  { name: "npm", version: "v12.0.2" },
-  { name: "pnpm", version: "v11.21.0" },
+  { name: "opal", version: "v0.5.0" },
+  { name: "npm", version: "v12.2.3" },
+  { name: "pnpm", version: "v12.30.1" },
   { name: "yarn", version: "v1.22.22" },
-  { name: "bun", version: "v1.4.2" },
+  { name: "bun", version: "v1.5.0" },
 ];
 const BENCH = {
   next: {
-    cold: [24.06, 27.58, 19.29, 53.4, 17.27],
-    ci: [18.84, 13.43, 16.07, 47.05, 11.99],
-    warm: [0.907, 10.85, 2.25, 5.41, 1.09],
-    cached: [0.915, 10.8, 2.25, 5.45, 1.09],
-    noop: [0.072, 0.633, 0.49, 0.352, 0.016],
-    add: [0.939, 0.839, 3.87, 2.44, 0.205],
+    cold: [26.32, 28.84, 15.29, 50.78, 14.23],
+    ci: [19.49, 14.58, 14.14, 43.12, 10.26],
+    warm: [1.32, 12.04, 0.77, 6.43, 0.41],
+    cached: [1.19, 10.89, 0.669, 6.48, 0.441],
+    noop: [0.098, 0.556, 0.021, 0.296, 0.011],
+    add: [0.561, 0.682, 0.456, 2.56, 0.097],
   },
   express: {
-    cold: [0.913, 1.75, 1.36, 1.55, 1.35],
-    ci: [0.491, 1.04, 1.23, 1.22, 0.175],
-    warm: [0.092, 0.643, 0.765, 0.552, 0.067],
-    cached: [0.092, 0.639, 0.778, 0.556, 0.067],
-    noop: [0.016, 0.389, 0.47, 0.266, 0.006],
-    add: [0.499, 0.531, 0.901, 0.587, 0.117],
+    cold: [0.94, 1.59, 0.656, 1.4, 0.359],
+    ci: [0.474, 0.904, 0.596, 1.12, 0.159],
+    warm: [0.077, 0.576, 0.091, 0.467, 0.036],
+    cached: [0.082, 0.566, 0.093, 0.465, 0.036],
+    noop: [0.016, 0.338, 0.021, 0.215, 0.006],
+    add: [0.174, 0.495, 0.205, 0.556, 0.092],
   },
 };
 // What a second copy of the same project adds on disk, from the same cache.
 const DISK = {
-  next: [10.5, 463.3, 13.7, 587.1, 8.3],
-  express: [0.8, 4.3, 1.1, 4.2, 0.5],
+  next: [10.8, 470.2, 14.3, 598.3, 8.4],
+  express: [0.7, 4.4, 1.1, 4.3, 0.5],
 };
 // Opal's and npm's ranges overlap in BENCHMARKS.md although the medians are
-// more than a tenth apart (Next.js add: opal 585ms–5.98s, npm 792ms–1.03s).
+// more than a tenth apart (Next.js add: opal 515ms–10.07s, npm 662ms–964ms).
 const OVERLAP = new Set(["next add"]);
-// The hero shows one scenario, a reinstall, for each project. The other three
-// are in the grid further down, where Opal's slower ones sit beside it.
+// The hero shows one scenario, a reinstall, for each project. The others are in
+// the grid further down.
 const HERO_SCENARIO = "warm";
 const HERO_CAPTION = "lockfile + cache, node_modules deleted · seconds (lower is better)";
 const HERO = {
   next: { title: "Installing a Next.js app", workload: "Next.js 16.3.2 defaults · about 360 packages" },
-  express: { title: "Installing express", workload: "express ^5 · 68 packages" },
+  express: { title: "Installing express", workload: "express ^5 · 65 packages" },
 };
 const GRID = [
   { project: "next", scenario: "warm", title: "Reinstall, Next.js", note: "lockfile + cache · node_modules deleted" },

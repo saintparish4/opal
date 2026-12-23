@@ -50,7 +50,7 @@ import Base from "../layouts/Base.astro";
             <p class="chart-note" id="hero-caption"></p>
           </div>
           <ol class="bars" id="hero-bars" aria-live="polite"></ol>
-          <p class="chart-foot"><span id="hero-workload">Next.js 16.3.2 defaults · about 360 packages</span> · Ryzen 5 5625U, Linux under WSL2 · install scripts off for every tool · median of 5 · measured 2026-10-06 with the v0.4.0 release binary · first installs and CI are slower than this; every scenario is in the grid below <a href="https://github.com/saintparish4/opal/blob/master/benchmarks/BENCHMARKS.md">method</a></p>
+          <p class="chart-foot"><span id="hero-workload">Next.js 16.3.2 defaults · about 360 packages</span> · Ryzen 5 5625U, Linux under WSL2 · install scripts off for every tool · median of 5 · measured 2026-12-23 with the v0.5.0 release binary · first installs and CI are slower than this; every scenario is in the grid below <a href="https://github.com/saintparish4/opal/blob/master/benchmarks/BENCHMARKS.md">method</a></p>
         </div>
       </div>
     </section>
@@ -156,7 +156,7 @@ import Base from "../layouts/Base.astro";
       <div class="terminal" aria-live="polite">
         <div class="terminal-bar"><span>● ● ●</span><span>~/my-app — opal</span><span id="step-count">01 / 06</span></div>
         <pre id="terminal-out"></pre>
-        <p class="terminal-foot"><span>Real output from Opal v0.4.1 on a 364-package Next.js app, abridged and sped up. Hover to pause.</span><button id="replay" type="button">↻ replay</button></p>
+        <p class="terminal-foot"><span>Real output from Opal v0.5.0 on a 373-package Next.js app, abridged and sped up. Hover to pause.</span><button id="replay" type="button">↻ replay</button></p>
       </div>
     </section>
 
@@ -193,24 +193,24 @@ import Base from "../layouts/Base.astro";
       </div>
       <div class="facts">
         <article>
-          <p class="figure">432<span>/433</span></p>
+          <p class="figure">428<span>/428</span></p>
           <h3>The versions npm picks</h3>
-          <p>On a 364-package Next.js app, 432 of npm's 433 package versions are identical. The differences are documented, and a CI job fails if a new one appears.</p>
+          <p>On a Next.js app, Opal picked every one of the 428 package versions npm did, and 5 more that npm takes from inside other packages. The differences are documented, and a nightly job fails if a new kind appears.</p>
         </article>
         <article>
           <p class="figure">332<span>kills</span></p>
           <h3>Kill it anywhere</h3>
-          <p>Every write is atomic and the linker is a reconciler. In one soak, 332 SIGKILLs interrupted a running install; re-running converged on a clean tree every time. Against the real registry, 252 more did the same across express and a Next.js app, 90 of them with the v0.4.0 binary.</p>
+          <p>Every write is atomic and the linker is a reconciler. In one soak, 332 SIGKILLs interrupted a running install; re-running converged on a clean tree every time. Against the real registry, 291 more did the same across express and a Next.js app, 39 of them with the v0.5.0 binary.</p>
         </article>
         <article>
-          <p class="figure">33<span>MB</span></p>
+          <p class="figure">37<span>MB</span></p>
           <h3>Small while it works</h3>
-          <p>Peak memory installing express was 33 MB, against 160 MB for npm and 26 MB for bun: second lowest of the five. On a Next.js app it was third, 491 MB against bun's 216 MB and npm's 464 MB. Same run as the charts below.</p>
+          <p>Peak memory installing express was 37 MB, against 162 MB for npm and 24 MB for bun: second lowest of the five. On a Next.js app it was fourth, 526 MB against bun's 183 MB and npm's 427 MB. Measured on the machine the charts below come from.</p>
         </article>
         <article>
           <p class="figure">1<span>store</span></p>
           <h3>One copy of every file</h3>
-          <p>Packages are verified against the registry's integrity hash, stored once per machine, and hardlinked into each project. A second copy of a Next.js app added 10.5 MB on disk, against 463 MB with npm; bun and pnpm share files too, and added 8.3 and 13.7 MB.</p>
+          <p>Packages are verified against the registry's integrity hash, stored once per machine, and hardlinked into each project. A second copy of a Next.js app added 10.8 MB on disk, against 470 MB with npm; bun and pnpm share files too, and added 8.4 and 14.3 MB.</p>
         </article>
       </div>
     </section>
@@ -220,8 +220,8 @@ import Base from "../layouts/Base.astro";
       <div class="block-head split">
         <div>
           <p class="label dot">opal install</p>
-          <h2>Fastest where you reinstall. Not yet where you download.</h2>
-          <p class="lede">A first install, CI with and without its cache, a reinstall, a no-op, adding one package, and what a second copy costs on disk, against npm, pnpm, yarn and bun at their defaults. Opal's losses are on the same page as its wins.</p>
+          <h2>Ahead of npm where you reinstall. Behind bun everywhere.</h2>
+          <p class="lede">A first install, CI with and without its cache, a reinstall, a no-op, adding one package, and what a second copy costs on disk, against the newest npm, pnpm, yarn and bun at their defaults. pnpm 12 is ahead of Opal on the Next.js app too. Opal's losses are on the same page as its wins.</p>
         </div>
         <div class="actions">
           <a class="btn" href="#install">opal install →</a>
@@ -229,7 +229,7 @@ import Base from "../layouts/Base.astro";
         </div>
       </div>
       <div class="grid-charts" id="grid-charts"></div>
-      <p class="fine wide">Measured 2026-10-06 on an AMD Ryzen 5 5625U (WSL limited to 8 of 12 threads, 16 GB, Linux under WSL2) with the v0.4.0 release binary, npm 12.0.2, pnpm 11.21.0, yarn 1.22.22 and bun 1.4.2. One machine and one session. A second machine ran the same binary: Opal stands on the same side of npm in every chart there, and on a Next.js reinstall it is level with bun where here it is ahead. Its tables are in the <a href="https://github.com/saintparish4/opal/blob/master/benchmarks/BENCHMARKS.md">benchmark notes</a>. Each tool added the package with its own add command; one of Opal's three Next.js rounds took 6.0s, which the median hides. The <a href="https://github.com/saintparish4/opal/tree/master/benchmarks/results">raw samples</a> for these charts are in the repository.</p>
+      <p class="fine wide">Measured 2026-12-23 on an AMD Ryzen 5 5625U (WSL limited to 8 of 12 threads, 16 GB, Linux under WSL2) with the v0.5.0 release binary, npm 12.2.3, pnpm 12.30.1, yarn 1.22.22 and bun 1.5.0, five rounds each. One machine and one session. Each tool added the package with its own add command; one of Opal's five Next.js rounds took 10.1s, which the median hides. The method and full ranges are in the <a href="https://github.com/saintparish4/opal/blob/master/benchmarks/BENCHMARKS.md">benchmark notes</a>, and the <a href="https://github.com/saintparish4/opal/tree/master/benchmarks/results">raw samples</a> for these charts are in the repository. Two Linux servers, one with a slow disk, are in the <a href="https://github.com/saintparish4/opal#benchmarks">README</a>, measured with v0.4.3.</p>
     </section>
 
     <!-- ───────── limits ───────── -->
@@ -246,8 +246,8 @@ import Base from "../layouts/Base.astro";
         <li><strong>No <code>update</code> yet.</strong> <code>opal add</code> and <code>opal remove</code> change one dependency and keep the rest of the lockfile where it is; delete <code>opal.lock</code> to re-resolve everything. <code>--peer</code>, <code>--global</code>, and adding to a folder with no <code>package.json</code> aren't supported. Commands that aren't built aren't in the binary.</li>
         <li><strong><code>opal run</code> can't run a server.</strong> <code>http</code>, <code>net</code>, <code>crypto</code>, <code>child_process</code> and <code>url</code> aren't built, and a file that needs one fails with an error that says so. Your <code>package.json</code> scripts run on Node, as before.</li>
         <li><strong><code>opal test</code> doesn't run every suite.</strong> There are no fake timers or custom environments. On hono's suite it passes 3,500 of the 5,713 tests that Vitest passes.</li>
-        <li><strong>CI installs of a large app are slower than npm's.</strong> With a lockfile and an empty cache, a Next.js install is 1.3–1.4× slower than npm. Packages download 16 at a time, and the download is still nearly all of that install.</li>
-        <li><strong><code>opal add</code> with nothing cached asks the registry about every package.</strong> On a Next.js app that takes 5–7s, as on a machine that installed from a lockfile. With metadata cached, however old, an add takes about half a second.</li>
+        <li><strong>CI installs of a large app are slower than npm's.</strong> With a lockfile and an empty cache, a Next.js install is 1.3× slower than npm on a fast disk, and was 3.4× slower on a cloud machine with a slow one. Packages download 16 at a time, and the download is still nearly all of that install.</li>
+        <li><strong><code>opal add</code> with nothing cached asks the registry about every package.</strong> On a Next.js app that takes 5–10s, as on a machine that installed from a lockfile. With metadata cached, however old, an add takes about half a second.</li>
       </ul>
       <a class="next" href="https://github.com/saintparish4/opal#limitations">The full list of limitations →</a>
     </section>
