@@ -1,8 +1,8 @@
-// Medians from the 2026-12-23 section of benchmarks/BENCHMARKS.md (laptop, the
-// v0.5.0 release binary). Times in seconds; DISK is megabytes. Keep in step
-// with that file.
+// Medians from "Fast disk" in the v0.6.0-rc.1 section of
+// benchmarks/BENCHMARKS.md, 2026-12-23: the published pre-release. Times in
+// seconds; DISK is megabytes. Keep in step with that file.
 const TOOLS = [
-  { name: "opal", version: "v0.5.0" },
+  { name: "opal", version: "v0.6.0-rc.1" },
   { name: "npm", version: "v12.2.3" },
   { name: "pnpm", version: "v12.30.1" },
   { name: "yarn", version: "v1.22.22" },
@@ -10,30 +10,30 @@ const TOOLS = [
 ];
 const BENCH = {
   next: {
-    cold: [26.32, 28.84, 15.29, 50.78, 14.23],
-    ci: [19.49, 14.58, 14.14, 43.12, 10.26],
-    warm: [1.32, 12.04, 0.77, 6.43, 0.41],
-    cached: [1.19, 10.89, 0.669, 6.48, 0.441],
-    noop: [0.098, 0.556, 0.021, 0.296, 0.011],
-    add: [0.561, 0.682, 0.456, 2.56, 0.097],
+    cold: [4.97, 21.082, 3.625, 28.624, 2.974],
+    ci: [3.952, 9.408, 3.369, 19.814, 2.222],
+    warm: [0.518, 9.693, 0.682, 4.682, 0.598],
+    cached: [0.535, 9.64, 0.695, 4.418, 0.622],
+    noop: [0.212, 0.852, 0.042, 0.422, 0.036],
+    add: [0.493, 0.923, 0.454, 2.002, 0.108],
   },
   express: {
-    cold: [0.94, 1.59, 0.656, 1.4, 0.359],
-    ci: [0.474, 0.904, 0.596, 1.12, 0.159],
-    warm: [0.077, 0.576, 0.091, 0.467, 0.036],
-    cached: [0.082, 0.566, 0.093, 0.465, 0.036],
-    noop: [0.016, 0.338, 0.021, 0.215, 0.006],
-    add: [0.174, 0.495, 0.205, 0.556, 0.092],
+    cold: [0.308, 1.7, 0.403, 1.313, 0.211],
+    ci: [0.272, 1.096, 0.403, 1.09, 0.153],
+    warm: [0.036, 0.729, 0.121, 0.542, 0.024],
+    cached: [0.038, 0.731, 0.118, 0.566, 0.027],
+    noop: [0.027, 0.497, 0.036, 0.323, 0.011],
+    add: [0.089, 0.611, 0.192, 0.633, 0.067],
   },
 };
 // What a second copy of the same project adds on disk, from the same cache.
 const DISK = {
-  next: [10.8, 470.2, 14.3, 598.3, 8.4],
-  express: [0.7, 4.4, 1.1, 4.3, 0.5],
+  next: [5.4, 464.9, 4.1, 592.6, 3.0],
+  express: [0.3, 3.9, 0.1, 3.9, 0.1],
 };
-// Opal's and npm's ranges overlap in BENCHMARKS.md although the medians are
-// more than a tenth apart (Next.js add: opal 515ms–10.07s, npm 662ms–964ms).
-const OVERLAP = new Set(["next add"]);
+// Charts where Opal's and npm's ranges overlap in BENCHMARKS.md although the
+// medians are more than a tenth apart. None do in this run.
+const OVERLAP = new Set([]);
 // The hero shows one scenario, a reinstall, for each project. The others are in
 // the grid further down.
 const HERO_SCENARIO = "warm";

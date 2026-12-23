@@ -1,0 +1,1637 @@
+{
+  "meta": {
+    "project": "next",
+    "date": "2026-12-23T21:13:07",
+    "host": "Linux 6.8.0-138-generic, 32 threads",
+    "memory": "               total        used        free      shared  buff/cache   available\nMem:          127894       13873       80340           5       35085      114020\nSwap:              0           0           0\n",
+    "node": "v24.19.0",
+    "versions": {
+      "opal": "0.6.0-rc.1",
+      "npm": "12.2.3",
+      "pnpm": "12.30.1",
+      "yarn": "1.22.22",
+      "bun": "1.5.0"
+    },
+    "opal_binary": {
+      "path": "/root/.opal/bin/opal",
+      "sha256": "be4bbec9181b46312b10f0546222fe1d8031690ed3b32b191238d83a80763ad6"
+    },
+    "rounds": {
+      "cold": 5,
+      "ci": 5,
+      "ci-frozen": 0,
+      "warm": 5,
+      "ci-cached": 5,
+      "noop": 5,
+      "add": 5
+    },
+    "commands": {
+      "opal": "/root/.opal/bin/opal install --cache-dir <work>/cache/opal",
+      "npm": "npm install --cache <work>/cache/npm --ignore-scripts --no-audit --no-fund --no-update-notifier",
+      "pnpm": "pnpm install --store-dir <work>/cache/pnpm-store --cache-dir <work>/cache/pnpm-cache --ignore-scripts --config.update-notifier=false",
+      "yarn": "yarn install --cache-folder <work>/cache/yarn --ignore-scripts --non-interactive",
+      "bun": "bun install --ignore-scripts"
+    },
+    "add_commands": {
+      "opal": "/root/.opal/bin/opal add --cache-dir <work>/cache/opal <package>@<version>",
+      "npm": "npm install --cache <work>/cache/npm --ignore-scripts --no-audit --no-fund --no-update-notifier <package>@<version>",
+      "pnpm": "pnpm add --store-dir <work>/cache/pnpm-store --cache-dir <work>/cache/pnpm-cache --ignore-scripts --config.update-notifier=false <package>@<version>",
+      "yarn": "yarn add --cache-folder <work>/cache/yarn --ignore-scripts --non-interactive <package>@<version>",
+      "bun": "bun add --ignore-scripts <package>@<version>"
+    }
+  },
+  "results": [
+    {
+      "scenario": "cold",
+      "round": 1,
+      "tool": "opal",
+      "wall": 2.586301396600902,
+      "rss_mb": 630.58203125,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [2.5s]  (resolve 1.3s, fetch 1.0s, link 149ms)"
+    },
+    {
+      "scenario": "cold",
+      "round": 1,
+      "tool": "npm",
+      "wall": 16.83999921940267,
+      "rss_mb": 470.32421875,
+      "exit": 0,
+      "runs": true,
+      "packages": 368
+    },
+    {
+      "scenario": "cold",
+      "round": 1,
+      "tool": "pnpm",
+      "wall": 3.446422915905714,
+      "rss_mb": 902.28125,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "cold",
+      "round": 1,
+      "tool": "yarn",
+      "wall": 20.312491393648088,
+      "rss_mb": 653.9921875,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "cold",
+      "round": 1,
+      "tool": "bun",
+      "wall": 2.6886689076200128,
+      "rss_mb": 240.41015625,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "cold",
+      "round": 2,
+      "tool": "npm",
+      "wall": 15.94964796770364,
+      "rss_mb": 465.796875,
+      "exit": 0,
+      "runs": true,
+      "packages": 368
+    },
+    {
+      "scenario": "cold",
+      "round": 2,
+      "tool": "pnpm",
+      "wall": 15.108033974654973,
+      "rss_mb": 761.07421875,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "cold",
+      "round": 2,
+      "tool": "yarn",
+      "wall": 16.68631196487695,
+      "rss_mb": 667.08203125,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "cold",
+      "round": 2,
+      "tool": "bun",
+      "wall": 1.8971651960164309,
+      "rss_mb": 240.84375,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "cold",
+      "round": 2,
+      "tool": "opal",
+      "wall": 2.6972171580418944,
+      "rss_mb": 626.54296875,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [2.6s]  (resolve 1.3s, fetch 1.1s, link 147ms)"
+    },
+    {
+      "scenario": "cold",
+      "round": 3,
+      "tool": "pnpm",
+      "wall": 2.21491105761379,
+      "rss_mb": 984.4296875,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "cold",
+      "round": 3,
+      "tool": "yarn",
+      "wall": 18.684002302587032,
+      "rss_mb": 616.6171875,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "cold",
+      "round": 3,
+      "tool": "bun",
+      "wall": 3.769574848935008,
+      "rss_mb": 241.22265625,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "cold",
+      "round": 3,
+      "tool": "opal",
+      "wall": 4.183666232042015,
+      "rss_mb": 567.859375,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [4.1s]  (resolve 3.1s, fetch 746ms, link 152ms)"
+    },
+    {
+      "scenario": "cold",
+      "round": 3,
+      "tool": "npm",
+      "wall": 13.668495206162333,
+      "rss_mb": 483.890625,
+      "exit": 0,
+      "runs": true,
+      "packages": 368
+    },
+    {
+      "scenario": "cold",
+      "round": 4,
+      "tool": "yarn",
+      "wall": 16.55757841281593,
+      "rss_mb": 697.36328125,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "cold",
+      "round": 4,
+      "tool": "bun",
+      "wall": 4.027268563397229,
+      "rss_mb": 237.36328125,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "cold",
+      "round": 4,
+      "tool": "opal",
+      "wall": 2.7899274546653032,
+      "rss_mb": 605.54296875,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [2.7s]  (resolve 1.2s, fetch 1.2s, link 154ms)"
+    },
+    {
+      "scenario": "cold",
+      "round": 4,
+      "tool": "npm",
+      "wall": 15.642963573336601,
+      "rss_mb": 493.53515625,
+      "exit": 0,
+      "runs": true,
+      "packages": 368
+    },
+    {
+      "scenario": "cold",
+      "round": 4,
+      "tool": "pnpm",
+      "wall": 2.2794065922498703,
+      "rss_mb": 958.01953125,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "cold",
+      "round": 5,
+      "tool": "bun",
+      "wall": 2.234886414371431,
+      "rss_mb": 248.2578125,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "cold",
+      "round": 5,
+      "tool": "opal",
+      "wall": 3.2969983061775565,
+      "rss_mb": 636.79296875,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [3.2s]  (resolve 1.2s, fetch 1.7s, link 152ms)"
+    },
+    {
+      "scenario": "cold",
+      "round": 5,
+      "tool": "npm",
+      "wall": 15.281763619743288,
+      "rss_mb": 493.53125,
+      "exit": 0,
+      "runs": true,
+      "packages": 368
+    },
+    {
+      "scenario": "cold",
+      "round": 5,
+      "tool": "pnpm",
+      "wall": 2.3682678155601025,
+      "rss_mb": 965.79296875,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "cold",
+      "round": 5,
+      "tool": "yarn",
+      "wall": 15.441127288155258,
+      "rss_mb": 688.453125,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "ci",
+      "round": 1,
+      "tool": "opal",
+      "wall": 2.0507163275033236,
+      "rss_mb": 238.9375,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [2.0s]  (fetch 1.7s, link 170ms)"
+    },
+    {
+      "scenario": "ci",
+      "round": 1,
+      "tool": "npm",
+      "wall": 5.00477041490376,
+      "rss_mb": 396.1640625,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "ci",
+      "round": 1,
+      "tool": "pnpm",
+      "wall": 1.7781968591734767,
+      "rss_mb": 828.21875,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "ci",
+      "round": 1,
+      "tool": "yarn",
+      "wall": 11.19493430480361,
+      "rss_mb": 341.5234375,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "ci",
+      "round": 1,
+      "tool": "bun",
+      "wall": 2.580322719179094,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "ci",
+      "round": 2,
+      "tool": "npm",
+      "wall": 6.026390566490591,
+      "rss_mb": 393.90625,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "ci",
+      "round": 2,
+      "tool": "pnpm",
+      "wall": 2.471997771412134,
+      "rss_mb": 785.11328125,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "ci",
+      "round": 2,
+      "tool": "yarn",
+      "wall": 11.156220473349094,
+      "rss_mb": 341.6484375,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "ci",
+      "round": 2,
+      "tool": "bun",
+      "wall": 3.988255435600877,
+      "rss_mb": 101.14453125,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "ci",
+      "round": 2,
+      "tool": "opal",
+      "wall": 2.5530101684853435,
+      "rss_mb": 229.15234375,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [2.5s]  (fetch 2.2s, link 183ms)"
+    },
+    {
+      "scenario": "ci",
+      "round": 3,
+      "tool": "pnpm",
+      "wall": 2.3247336922213435,
+      "rss_mb": 820.41796875,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "ci",
+      "round": 3,
+      "tool": "yarn",
+      "wall": 10.396286698058248,
+      "rss_mb": 291.8125,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "ci",
+      "round": 3,
+      "tool": "bun",
+      "wall": 1.4816664028912783,
+      "rss_mb": 143.55859375,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "ci",
+      "round": 3,
+      "tool": "opal",
+      "wall": 2.668896640650928,
+      "rss_mb": 246.49609375,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [2.6s]  (fetch 2.4s, link 181ms)"
+    },
+    {
+      "scenario": "ci",
+      "round": 3,
+      "tool": "npm",
+      "wall": 5.101098802872002,
+      "rss_mb": 377.17578125,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "ci",
+      "round": 4,
+      "tool": "yarn",
+      "wall": 10.99881942756474,
+      "rss_mb": 300.30078125,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "ci",
+      "round": 4,
+      "tool": "bun",
+      "wall": 1.6097994884476066,
+      "rss_mb": 119.59375,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "ci",
+      "round": 4,
+      "tool": "opal",
+      "wall": 2.5686004254966974,
+      "rss_mb": 242.86328125,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [2.5s]  (fetch 2.3s, link 181ms)"
+    },
+    {
+      "scenario": "ci",
+      "round": 4,
+      "tool": "npm",
+      "wall": 5.268792601302266,
+      "rss_mb": 428.9375,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "ci",
+      "round": 4,
+      "tool": "pnpm",
+      "wall": 2.353549019433558,
+      "rss_mb": 823.64453125,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "ci",
+      "round": 5,
+      "tool": "bun",
+      "wall": 1.5621477337554097,
+      "rss_mb": 168.91796875,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "ci",
+      "round": 5,
+      "tool": "opal",
+      "wall": 3.0795640032738447,
+      "rss_mb": 252.27734375,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [3.0s]  (fetch 2.8s, link 155ms)"
+    },
+    {
+      "scenario": "ci",
+      "round": 5,
+      "tool": "npm",
+      "wall": 5.1498981937766075,
+      "rss_mb": 449.30078125,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "ci",
+      "round": 5,
+      "tool": "pnpm",
+      "wall": 6.3285764725878835,
+      "rss_mb": 780.9453125,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "ci",
+      "round": 5,
+      "tool": "yarn",
+      "wall": 10.572075042873621,
+      "rss_mb": 327.734375,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "warm",
+      "round": 1,
+      "tool": "opal",
+      "wall": 0.2447156673297286,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [237ms]  (fetch 36ms, link 159ms)"
+    },
+    {
+      "scenario": "warm",
+      "round": 1,
+      "tool": "npm",
+      "wall": 4.173253786750138,
+      "rss_mb": 705.72265625,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "warm",
+      "round": 1,
+      "tool": "pnpm",
+      "wall": 0.3973256926983595,
+      "rss_mb": 186.92578125,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "warm",
+      "round": 1,
+      "tool": "yarn",
+      "wall": 2.362346051260829,
+      "rss_mb": 226.45703125,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "warm",
+      "round": 1,
+      "tool": "bun",
+      "wall": 0.34920010529458523,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "warm",
+      "round": 2,
+      "tool": "npm",
+      "wall": 4.222163002938032,
+      "rss_mb": 704.68359375,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "warm",
+      "round": 2,
+      "tool": "pnpm",
+      "wall": 0.49686444737017155,
+      "rss_mb": 174.87109375,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "warm",
+      "round": 2,
+      "tool": "yarn",
+      "wall": 2.0843918239697814,
+      "rss_mb": 227.6640625,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "warm",
+      "round": 2,
+      "tool": "bun",
+      "wall": 0.3119755955412984,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "warm",
+      "round": 2,
+      "tool": "opal",
+      "wall": 0.22717048320919275,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [221ms]  (fetch 34ms, link 144ms)"
+    },
+    {
+      "scenario": "warm",
+      "round": 3,
+      "tool": "pnpm",
+      "wall": 0.3177178930491209,
+      "rss_mb": 179.14453125,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "warm",
+      "round": 3,
+      "tool": "yarn",
+      "wall": 1.9979105610400438,
+      "rss_mb": 230.37890625,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "warm",
+      "round": 3,
+      "tool": "bun",
+      "wall": 0.2942776270210743,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "warm",
+      "round": 3,
+      "tool": "opal",
+      "wall": 0.21149936690926552,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [204ms]  (fetch 31ms, link 135ms)"
+    },
+    {
+      "scenario": "warm",
+      "round": 3,
+      "tool": "npm",
+      "wall": 3.497615149244666,
+      "rss_mb": 706.671875,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "warm",
+      "round": 4,
+      "tool": "yarn",
+      "wall": 1.818161084316671,
+      "rss_mb": 227.0234375,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "warm",
+      "round": 4,
+      "tool": "bun",
+      "wall": 0.26752325519919395,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "warm",
+      "round": 4,
+      "tool": "opal",
+      "wall": 0.21177809592336416,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [205ms]  (fetch 35ms, link 133ms)"
+    },
+    {
+      "scenario": "warm",
+      "round": 4,
+      "tool": "npm",
+      "wall": 3.872712061740458,
+      "rss_mb": 714.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "warm",
+      "round": 4,
+      "tool": "pnpm",
+      "wall": 0.4128389749675989,
+      "rss_mb": 178.59375,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "warm",
+      "round": 5,
+      "tool": "bun",
+      "wall": 0.33208136539906263,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "warm",
+      "round": 5,
+      "tool": "opal",
+      "wall": 0.26120737940073013,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [254ms]  (fetch 31ms, link 179ms)"
+    },
+    {
+      "scenario": "warm",
+      "round": 5,
+      "tool": "npm",
+      "wall": 4.176047175191343,
+      "rss_mb": 717.49609375,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "warm",
+      "round": 5,
+      "tool": "pnpm",
+      "wall": 0.4885974917560816,
+      "rss_mb": 178.671875,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "warm",
+      "round": 5,
+      "tool": "yarn",
+      "wall": 2.3257019221782684,
+      "rss_mb": 229.85546875,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 1,
+      "tool": "opal",
+      "wall": 0.279222228564322,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [269ms]  (fetch 33ms, link 187ms)"
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 1,
+      "tool": "npm",
+      "wall": 4.199743567965925,
+      "rss_mb": 721.328125,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 1,
+      "tool": "pnpm",
+      "wall": 0.4276702580973506,
+      "rss_mb": 185.20703125,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 1,
+      "tool": "yarn",
+      "wall": 2.3353220960125327,
+      "rss_mb": 228.27734375,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 1,
+      "tool": "bun",
+      "wall": 0.33204989694058895,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 2,
+      "tool": "npm",
+      "wall": 4.17452200781554,
+      "rss_mb": 702.0,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 2,
+      "tool": "pnpm",
+      "wall": 0.4354707160964608,
+      "rss_mb": 176.91796875,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 2,
+      "tool": "yarn",
+      "wall": 2.375069070607424,
+      "rss_mb": 229.1015625,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 2,
+      "tool": "bun",
+      "wall": 0.3341864934191108,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 2,
+      "tool": "opal",
+      "wall": 0.26215847954154015,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [255ms]  (fetch 38ms, link 171ms)"
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 3,
+      "tool": "pnpm",
+      "wall": 0.5186558635905385,
+      "rss_mb": 180.9453125,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 3,
+      "tool": "yarn",
+      "wall": 2.4209616128355265,
+      "rss_mb": 229.40234375,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 3,
+      "tool": "bun",
+      "wall": 0.3355178004130721,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 3,
+      "tool": "opal",
+      "wall": 0.26635686308145523,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [260ms]  (fetch 38ms, link 173ms)"
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 3,
+      "tool": "npm",
+      "wall": 4.105177067220211,
+      "rss_mb": 730.734375,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 4,
+      "tool": "yarn",
+      "wall": 2.2957707066088915,
+      "rss_mb": 230.765625,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 4,
+      "tool": "bun",
+      "wall": 0.3499237122014165,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 4,
+      "tool": "opal",
+      "wall": 0.25705477129668,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [250ms]  (fetch 28ms, link 175ms)"
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 4,
+      "tool": "npm",
+      "wall": 4.266241518780589,
+      "rss_mb": 714.828125,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 4,
+      "tool": "pnpm",
+      "wall": 0.38176310900598764,
+      "rss_mb": 177.15625,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 5,
+      "tool": "bun",
+      "wall": 0.3123285612091422,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 5,
+      "tool": "opal",
+      "wall": 0.27440948970615864,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages installed [265ms]  (fetch 39ms, link 185ms)"
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 5,
+      "tool": "npm",
+      "wall": 4.172603075392544,
+      "rss_mb": 700.375,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 5,
+      "tool": "pnpm",
+      "wall": 0.5180929163470864,
+      "rss_mb": 172.90234375,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "ci-cached",
+      "round": 5,
+      "tool": "yarn",
+      "wall": 2.4225538363680243,
+      "rss_mb": 230.953125,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "noop",
+      "round": 1,
+      "tool": "opal",
+      "wall": 0.10695569775998592,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages already installed [100ms]"
+    },
+    {
+      "scenario": "noop",
+      "round": 1,
+      "tool": "npm",
+      "wall": 0.37972814217209816,
+      "rss_mb": 99.78125,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "noop",
+      "round": 1,
+      "tool": "pnpm",
+      "wall": 0.015452980063855648,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "noop",
+      "round": 1,
+      "tool": "yarn",
+      "wall": 0.20778920128941536,
+      "rss_mb": 98.1171875,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "noop",
+      "round": 1,
+      "tool": "bun",
+      "wall": 0.015463979914784431,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "noop",
+      "round": 2,
+      "tool": "npm",
+      "wall": 0.3797544511035085,
+      "rss_mb": 98.87890625,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "noop",
+      "round": 2,
+      "tool": "pnpm",
+      "wall": 0.01550387404859066,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "noop",
+      "round": 2,
+      "tool": "yarn",
+      "wall": 0.20264205243438482,
+      "rss_mb": 97.99609375,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "noop",
+      "round": 2,
+      "tool": "bun",
+      "wall": 0.015494697727262974,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "noop",
+      "round": 2,
+      "tool": "opal",
+      "wall": 0.10159054212272167,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages already installed [95ms]"
+    },
+    {
+      "scenario": "noop",
+      "round": 3,
+      "tool": "pnpm",
+      "wall": 0.015492774546146393,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "noop",
+      "round": 3,
+      "tool": "yarn",
+      "wall": 0.20349142234772444,
+      "rss_mb": 98.59765625,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "noop",
+      "round": 3,
+      "tool": "bun",
+      "wall": 0.01546588446944952,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "noop",
+      "round": 3,
+      "tool": "opal",
+      "wall": 0.10947126895189285,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages already installed [102ms]"
+    },
+    {
+      "scenario": "noop",
+      "round": 3,
+      "tool": "npm",
+      "wall": 0.3745363289490342,
+      "rss_mb": 100.32421875,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "noop",
+      "round": 4,
+      "tool": "yarn",
+      "wall": 0.20771688781678677,
+      "rss_mb": 98.05078125,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "noop",
+      "round": 4,
+      "tool": "bun",
+      "wall": 0.015447629615664482,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "noop",
+      "round": 4,
+      "tool": "opal",
+      "wall": 0.1052788570523262,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages already installed [98ms]"
+    },
+    {
+      "scenario": "noop",
+      "round": 4,
+      "tool": "npm",
+      "wall": 0.4050383772701025,
+      "rss_mb": 99.26171875,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "noop",
+      "round": 4,
+      "tool": "pnpm",
+      "wall": 0.01547063235193491,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "noop",
+      "round": 5,
+      "tool": "bun",
+      "wall": 0.01545915100723505,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 365
+    },
+    {
+      "scenario": "noop",
+      "round": 5,
+      "tool": "opal",
+      "wall": 0.10403397958725691,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 373,
+      "summary": "367 packages already installed [97ms]"
+    },
+    {
+      "scenario": "noop",
+      "round": 5,
+      "tool": "npm",
+      "wall": 0.3749208049848676,
+      "rss_mb": 99.05859375,
+      "exit": 0,
+      "runs": true,
+      "packages": 367
+    },
+    {
+      "scenario": "noop",
+      "round": 5,
+      "tool": "pnpm",
+      "wall": 0.01551908254623413,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 362
+    },
+    {
+      "scenario": "noop",
+      "round": 5,
+      "tool": "yarn",
+      "wall": 0.20763585716485977,
+      "rss_mb": 97.87890625,
+      "exit": 0,
+      "runs": true,
+      "packages": 379
+    },
+    {
+      "scenario": "add",
+      "round": 1,
+      "tool": "opal",
+      "wall": 1.7340649422258139,
+      "rss_mb": 394.5859375,
+      "exit": 0,
+      "runs": true,
+      "packages": 374,
+      "summary": "368 packages installed [1.6s]  (resolve 1.6s, fetch 0ms, link 19ms)",
+      "added": "mitt@3.0.1"
+    },
+    {
+      "scenario": "add",
+      "round": 1,
+      "tool": "npm",
+      "wall": 0.5111478492617607,
+      "rss_mb": 103.03125,
+      "exit": 0,
+      "runs": true,
+      "packages": 368,
+      "added": "mitt@3.0.1"
+    },
+    {
+      "scenario": "add",
+      "round": 1,
+      "tool": "pnpm",
+      "wall": 2.0103465458378196,
+      "rss_mb": 410.95703125,
+      "exit": 0,
+      "runs": true,
+      "packages": 363,
+      "added": "mitt@3.0.1"
+    },
+    {
+      "scenario": "add",
+      "round": 1,
+      "tool": "yarn",
+      "wall": 1.012453562580049,
+      "rss_mb": 229.94140625,
+      "exit": 0,
+      "runs": true,
+      "packages": 380,
+      "added": "mitt@3.0.1"
+    },
+    {
+      "scenario": "add",
+      "round": 1,
+      "tool": "bun",
+      "wall": 0.12666977755725384,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 366,
+      "added": "mitt@3.0.1"
+    },
+    {
+      "scenario": "add",
+      "round": 2,
+      "tool": "npm",
+      "wall": 0.6025669723749161,
+      "rss_mb": 109.2578125,
+      "exit": 0,
+      "runs": true,
+      "packages": 369,
+      "added": "dayjs@1.11.13"
+    },
+    {
+      "scenario": "add",
+      "round": 2,
+      "tool": "pnpm",
+      "wall": 0.40258696395903826,
+      "rss_mb": 388.95703125,
+      "exit": 0,
+      "runs": true,
+      "packages": 364,
+      "added": "dayjs@1.11.13"
+    },
+    {
+      "scenario": "add",
+      "round": 2,
+      "tool": "yarn",
+      "wall": 1.2743717450648546,
+      "rss_mb": 225.98828125,
+      "exit": 0,
+      "runs": true,
+      "packages": 381,
+      "added": "dayjs@1.11.13"
+    },
+    {
+      "scenario": "add",
+      "round": 2,
+      "tool": "bun",
+      "wall": 0.22293163370341063,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 367,
+      "added": "dayjs@1.11.13"
+    },
+    {
+      "scenario": "add",
+      "round": 2,
+      "tool": "opal",
+      "wall": 0.5005020573735237,
+      "rss_mb": 246.171875,
+      "exit": 0,
+      "runs": true,
+      "packages": 375,
+      "summary": "369 packages installed [472ms]  (resolve 382ms, fetch 49ms, link 26ms)",
+      "added": "dayjs@1.11.13"
+    },
+    {
+      "scenario": "add",
+      "round": 3,
+      "tool": "pnpm",
+      "wall": 0.3195180222392082,
+      "rss_mb": 349.79296875,
+      "exit": 0,
+      "runs": true,
+      "packages": 365,
+      "added": "kleur@4.1.5"
+    },
+    {
+      "scenario": "add",
+      "round": 3,
+      "tool": "yarn",
+      "wall": 0.9918158734217286,
+      "rss_mb": 231.5390625,
+      "exit": 0,
+      "runs": true,
+      "packages": 382,
+      "added": "kleur@4.1.5"
+    },
+    {
+      "scenario": "add",
+      "round": 3,
+      "tool": "bun",
+      "wall": 0.12672087363898754,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 368,
+      "added": "kleur@4.1.5"
+    },
+    {
+      "scenario": "add",
+      "round": 3,
+      "tool": "opal",
+      "wall": 0.2918439479544759,
+      "rss_mb": 244.453125,
+      "exit": 0,
+      "runs": true,
+      "packages": 376,
+      "summary": "370 packages installed [260ms]  (resolve 231ms, fetch 0ms, link 19ms)",
+      "added": "kleur@4.1.5"
+    },
+    {
+      "scenario": "add",
+      "round": 3,
+      "tool": "npm",
+      "wall": 0.5263203978538513,
+      "rss_mb": 102.59375,
+      "exit": 0,
+      "runs": true,
+      "packages": 370,
+      "added": "kleur@4.1.5"
+    },
+    {
+      "scenario": "add",
+      "round": 4,
+      "tool": "yarn",
+      "wall": 1.0003269333392382,
+      "rss_mb": 231.9375,
+      "exit": 0,
+      "runs": true,
+      "packages": 383,
+      "added": "klona@2.0.6"
+    },
+    {
+      "scenario": "add",
+      "round": 4,
+      "tool": "bun",
+      "wall": 0.12668719049543142,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 369,
+      "added": "klona@2.0.6"
+    },
+    {
+      "scenario": "add",
+      "round": 4,
+      "tool": "opal",
+      "wall": 0.2970034312456846,
+      "rss_mb": 244.98828125,
+      "exit": 0,
+      "runs": true,
+      "packages": 377,
+      "summary": "371 packages installed [269ms]  (resolve 228ms, fetch 11ms, link 19ms)",
+      "added": "klona@2.0.6"
+    },
+    {
+      "scenario": "add",
+      "round": 4,
+      "tool": "npm",
+      "wall": 0.7487750547006726,
+      "rss_mb": 103.78515625,
+      "exit": 0,
+      "runs": true,
+      "packages": 371,
+      "added": "klona@2.0.6"
+    },
+    {
+      "scenario": "add",
+      "round": 4,
+      "tool": "pnpm",
+      "wall": 0.31683191284537315,
+      "rss_mb": 362.20703125,
+      "exit": 0,
+      "runs": true,
+      "packages": 366,
+      "added": "klona@2.0.6"
+    },
+    {
+      "scenario": "add",
+      "round": 5,
+      "tool": "bun",
+      "wall": 0.12675980664789677,
+      "rss_mb": 74.75,
+      "exit": 0,
+      "runs": true,
+      "packages": 370,
+      "added": "dequal@2.0.3"
+    },
+    {
+      "scenario": "add",
+      "round": 5,
+      "tool": "opal",
+      "wall": 0.3157980786636472,
+      "rss_mb": 245.5,
+      "exit": 0,
+      "runs": true,
+      "packages": 378,
+      "summary": "372 packages installed [284ms]  (resolve 251ms, fetch 4ms, link 18ms)",
+      "added": "dequal@2.0.3"
+    },
+    {
+      "scenario": "add",
+      "round": 5,
+      "tool": "npm",
+      "wall": 0.5010427637025714,
+      "rss_mb": 103.4921875,
+      "exit": 0,
+      "runs": true,
+      "packages": 372,
+      "added": "dequal@2.0.3"
+    },
+    {
+      "scenario": "add",
+      "round": 5,
+      "tool": "pnpm",
+      "wall": 1.3318878700956702,
+      "rss_mb": 359.08203125,
+      "exit": 0,
+      "runs": true,
+      "packages": 367,
+      "added": "dequal@2.0.3"
+    },
+    {
+      "scenario": "add",
+      "round": 5,
+      "tool": "yarn",
+      "wall": 1.796381440013647,
+      "rss_mb": 226.3984375,
+      "exit": 0,
+      "runs": true,
+      "packages": 384,
+      "added": "dequal@2.0.3"
+    }
+  ],
+  "disk": {
+    "opal": {
+      "node_modules": 475336704,
+      "cache": 479809536,
+      "project_and_cache": 485072896,
+      "second_project_adds": 5263360,
+      "second_install_exit": 0
+    },
+    "npm": {
+      "node_modules": 487026688,
+      "cache": 113221632,
+      "project_and_cache": 600248320,
+      "second_project_adds": 487026688,
+      "second_install_exit": 0
+    },
+    "pnpm": {
+      "node_modules": 472633344,
+      "cache": 631844864,
+      "project_and_cache": 635670528,
+      "second_project_adds": 3825664,
+      "second_install_exit": 0
+    },
+    "yarn": {
+      "node_modules": 620957696,
+      "cache": 2043600896,
+      "project_and_cache": 2664558592,
+      "second_project_adds": 620957696,
+      "second_install_exit": 0
+    },
+    "bun": {
+      "node_modules": 485494784,
+      "cache": 485511168,
+      "project_and_cache": 488210432,
+      "second_project_adds": 2699264,
+      "second_install_exit": 0
+    }
+  }
+}

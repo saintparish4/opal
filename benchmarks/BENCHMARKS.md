@@ -3,7 +3,9 @@
 Opal against npm, pnpm, yarn, and bun, each installing the same `package.json`. The [README](../README.md#benchmarks) has the headline numbers. This file has the full method, min–max ranges, both machines, and how to reproduce every table. [`opal test`](#opal-test) against Jest, Vitest, bun test and node --test is at the end.
 
 - [Method](#method)
+- [Results: 2026-12-23, opal 0.6.0-rc.1](#results-2026-12-23-opal-060-rc1)
 - [Results: 2026-12-23, opal 0.5.0](#results-2026-12-23-opal-050)
+- [Results: 2026-12-13, opal 0.4.3 on two Linux servers](#results-2026-12-13-opal-043-on-two-linux-servers)
 - [Results: 2026-10-06, opal 0.4.0](#results-2026-10-06-opal-040)
 - [Pre-release: 2026-10-05, the same source before the tag](#pre-release-2026-10-05-the-same-source-before-the-tag)
 - [Preliminary: 2026-10-04, all six scenarios and disk usage](#preliminary-2026-10-04-all-six-scenarios-and-disk-usage)
@@ -53,11 +55,152 @@ The two projects:
 - **express**: `{"dependencies": {"express": "^5"}}`, 68 packages.
 - **Next.js 16.3.2**: the `package.json` that `create-next-app@16.3.2` writes, inlined in the harness verbatim. Its caret ranges still float, so a later run can resolve newer versions.
 
+## Results: 2026-12-23, opal 0.6.0-rc.1
+
+The `opal-linux-x64` asset of the [v0.6.0-rc.1 pre-release](https://github.com/saintparish4/opal/releases/tag/v0.6.0-rc.1); the SHA-256 of the `opal` inside it is `be4bbec9181b46312b10f0546222fe1d8031690ed3b32b191238d83a80763ad6`. Against npm 12.2.3, pnpm 12.30.1, yarn 1.22.22, bun 1.5.0, with Node 24.19.0. Five rounds of every scenario, and every run passed. These are the numbers the README and the site's charts show.
+
+### Fast disk: Runpod cpu3g, US-MD-1
+
+8 vCPU of an AMD EPYC 7702P, 32 GB RAM, shared host. fsync median 0.12 ms, TCP connect to the registry 2 to 3 ms, no connection of 384 slower than 10 ms.
+
+**Next.js 16.3.2**
+
+| Tool | cold | ci | warm | ci-cached | noop | add | Packages |
+|---|---|---|---|---|---|---|---|
+| opal 0.6.0-rc.1 | 4.97s (4.45s–5.03s) | 3.95s (3.85s–4.17s) | 518ms (476ms–566ms) | 535ms (493ms–662ms) | 212ms (191ms–230ms) | 493ms (410ms–832ms) | 373 |
+| npm 12.2.3 | 21.08s (19.01s–22.38s) | 9.41s (9.27s–10.29s) | 9.69s (8.63s–10.41s) | 9.64s (8.52s–10.23s) | 852ms (758ms–874ms) | 923ms (854ms–1.16s) | 368 |
+| pnpm 12.30.1 | 3.63s (3.40s–3.91s) | 3.37s (3.33s–3.49s) | 682ms (617ms–917ms) | 695ms (640ms–810ms) | 42ms (31ms–47ms) | 454ms (389ms–1.25s) | 362 |
+| yarn 1.22.22 | 28.62s (24.39s–31.13s) | 19.81s (18.27s–21.90s) | 4.68s (4.35s–5.10s) | 4.42s (4.37s–4.97s) | 422ms (406ms–436ms) | 2.00s (1.93s–2.91s) | 379 |
+| bun 1.5.0 | 2.97s (2.89s–3.09s) | 2.22s (2.19s–2.25s) | 598ms (569ms–672ms) | 622ms (554ms–692ms) | 36ms (26ms–36ms) | 108ms (73ms–215ms) | 365 |
+
+| Tool | node_modules | Cache | One project, with its cache | A second copy adds |
+|---|---|---|---|---|
+| opal 0.6.0-rc.1 | 453.7 MB | 457.6 MB | 462.9 MB | 5.4 MB |
+| npm 12.2.3 | 464.9 MB | 108.0 MB | 572.8 MB | 464.9 MB |
+| pnpm 12.30.1 | 451.2 MB | 599.7 MB | 603.8 MB | 4.1 MB |
+| yarn 1.22.22 | 592.6 MB | 1949.3 MB | 2541.9 MB | 592.6 MB |
+| bun 1.5.0 | 463.4 MB | 463.4 MB | 466.4 MB | 3.0 MB |
+
+**express**
+
+| Tool | cold | ci | warm | ci-cached | noop | add | Packages |
+|---|---|---|---|---|---|---|---|
+| opal 0.6.0-rc.1 | 308ms (259ms–385ms) | 272ms (235ms–275ms) | 36ms (32ms–41ms) | 38ms (33ms–50ms) | 27ms (22ms–33ms) | 89ms (78ms–278ms) | 65 |
+| npm 12.2.3 | 1.70s (1.59s–1.90s) | 1.10s (1.05s–1.34s) | 729ms (655ms–850ms) | 731ms (679ms–764ms) | 497ms (446ms–603ms) | 611ms (570ms–749ms) | 65 |
+| pnpm 12.30.1 | 403ms (363ms–436ms) | 403ms (350ms–443ms) | 121ms (101ms–152ms) | 118ms (89ms–150ms) | 36ms (26ms–43ms) | 192ms (173ms–222ms) | 65 |
+| yarn 1.22.22 | 1.31s (1.28s–1.34s) | 1.09s (1.02s–1.50s) | 542ms (519ms–633ms) | 566ms (533ms–715ms) | 323ms (276ms–395ms) | 633ms (543ms–1.49s) | 65 |
+| bun 1.5.0 | 211ms (191ms–281ms) | 153ms (138ms–236ms) | 24ms (23ms–29ms) | 27ms (23ms–28ms) | 11ms (11ms–17ms) | 67ms (52ms–144ms) | 65 |
+
+| Tool | node_modules | Cache | One project, with its cache | A second copy adds |
+|---|---|---|---|---|
+| opal 0.6.0-rc.1 | 4.0 MB | 4.7 MB | 5.0 MB | 0.3 MB |
+| npm 12.2.3 | 3.9 MB | 1.2 MB | 5.2 MB | 3.9 MB |
+| pnpm 12.30.1 | 3.8 MB | 6.4 MB | 6.6 MB | 0.1 MB |
+| yarn 1.22.22 | 3.9 MB | 5.5 MB | 9.4 MB | 3.9 MB |
+| bun 1.5.0 | 3.9 MB | 3.9 MB | 4.0 MB | 0.1 MB |
+
+**The same, with the project and the cache in memory** (`/dev/shm`), where waiting for the disk costs nothing. No yarn, whose cache needs more room than there is.
+
+Next.js 16.3.2:
+
+| Tool | cold | ci | warm | ci-cached | noop | add | Packages |
+|---|---|---|---|---|---|---|---|
+| opal 0.6.0-rc.1 | 2.39s (2.31s–2.48s) | 1.82s (1.70s–1.96s) | 299ms (286ms–322ms) | 308ms (288ms–368ms) | 182ms (173ms–206ms) | 484ms (335ms–854ms) | 373 |
+| npm 12.2.3 | 21.80s (19.54s–22.48s) | 10.65s (9.37s–11.16s) | 8.75s (8.69s–9.07s) | 8.89s (7.77s–9.15s) | 750ms (724ms–778ms) | 917ms (861ms–1.37s) | 368 |
+| pnpm 12.30.1 | 2.97s (2.70s–3.10s) | 2.90s (2.84s–3.26s) | 331ms (313ms–410ms) | 381ms (314ms–395ms) | 32ms (31ms–37ms) | 416ms (333ms–1.32s) | 362 |
+| bun 1.5.0 | 1.79s (1.63s–1.84s) | 1.37s (1.28s–1.47s) | 290ms (276ms–326ms) | 305ms (283ms–326ms) | 31ms (21ms–32ms) | 67ms (62ms–144ms) | 365 |
+
+express:
+
+| Tool | cold | ci | warm | ci-cached | noop | add | Packages |
+|---|---|---|---|---|---|---|---|
+| opal 0.6.0-rc.1 | 210ms (192ms–263ms) | 187ms (141ms–277ms) | 27ms (26ms–32ms) | 26ms (21ms–32ms) | 26ms (21ms–27ms) | 77ms (67ms–258ms) | 65 |
+| npm 12.2.3 | 1.50s (1.44s–1.79s) | 1.05s (953ms–1.06s) | 682ms (660ms–744ms) | 660ms (639ms–790ms) | 462ms (453ms–502ms) | 592ms (568ms–757ms) | 65 |
+| pnpm 12.30.1 | 366ms (329ms–427ms) | 377ms (316ms–414ms) | 94ms (73ms–109ms) | 88ms (77ms–99ms) | 31ms (26ms–42ms) | 191ms (158ms–240ms) | 65 |
+| bun 1.5.0 | 238ms (209ms–318ms) | 178ms (163ms–240ms) | 13ms (12ms–16ms) | 16ms (14ms–22ms) | 11ms (11ms–11ms) | 67ms (62ms–128ms) | 65 |
+
+**Next.js 16.3.2 against 0.5.0**, taking turns on the disk, five rounds, timed with GNU time:
+
+| Scenario | 0.5.0 | 0.6.0-rc.1 |
+|---|---|---|
+| cold | 8.41s (8.00–8.67) | 4.81s (4.79–4.98) |
+| ci | 6.46s (6.31–6.63) | 4.34s (4.13–4.37) |
+| warm | 1.80s (1.66–1.91) | 0.50s (0.47–0.53) |
+
+**Vite's React starter** (`create-vite`'s `react` template), seven rounds, timed with GNU time:
+
+| Where | Scenario | opal 0.6.0-rc.1 | bun 1.5.0 |
+|---|---|---|---|
+| disk | cold | 0.53s (0.48–0.62) | 0.43s (0.38–0.58) |
+| | ci | 0.26s (0.25–0.34) | 0.18s (0.15–0.33) |
+| memory | cold | 0.50s (0.46–0.66) | 0.41s (0.39–0.52) |
+| | ci | 0.26s (0.23–0.46) | 0.19s (0.16–0.36) |
+
+**Peak memory of a cold install**, three rounds, by GNU time:
+
+| Tool | express | Next.js |
+|---|---|---|
+| opal 0.6.0-rc.1 | 39 MB (39–43) | 630 MB (623–630) |
+| npm 12.2.3 | 134 MB (131–135) | 487 MB (464–504) |
+| pnpm 12.30.1 | 213 MB (193–213) | 984 MB (972–997) |
+| yarn 1.22.22 | 121 MB (117–121) | 655 MB (633–658) |
+| bun 1.5.0 | 22 MB (21–23) | 282 MB (251–288) |
+
+Raw samples: [`results/next-20261223-215948.json`](./results/next-20261223-215948.json), [`results/express-20261223-214341.json`](./results/express-20261223-214341.json); in memory, [`results/next-20261223-220749.json`](./results/next-20261223-220749.json), [`results/express-20261223-220046.json`](./results/express-20261223-220046.json).
+
+### Slow disk: Runpod cpu5c, EUR-IS-1
+
+8 vCPU of an AMD EPYC 4564P, 16 GB RAM. fsync median 1.44 ms, TCP connect to the registry 22 ms. The 32-thread host had a load of about 30 throughout. The network was dropping packets: checked after the run, 35 connections of 576 took a second or more. Both show in the ranges, and express, which is mostly round trips, says more about the network than about any tool: bun's five ci installs took between 172ms and 1.13s.
+
+**Next.js 16.3.2**
+
+| Tool | cold | ci | warm | ci-cached | noop | add | Packages |
+|---|---|---|---|---|---|---|---|
+| opal 0.6.0-rc.1 | 2.79s (2.59s–4.18s) | 2.57s (2.05s–3.08s) | 227ms (211ms–261ms) | 266ms (257ms–279ms) | 105ms (102ms–109ms) | 316ms (292ms–1.73s) | 373 |
+| npm 12.2.3 | 15.64s (13.67s–16.84s) | 5.15s (5.00s–6.03s) | 4.17s (3.50s–4.22s) | 4.17s (4.11s–4.27s) | 380ms (375ms–405ms) | 526ms (501ms–749ms) | 368 |
+| pnpm 12.30.1 | 2.37s (2.21s–15.11s) | 2.35s (1.78s–6.33s) | 413ms (318ms–497ms) | 435ms (382ms–519ms) | 15ms (15ms–16ms) | 403ms (317ms–2.01s) | 362 |
+| yarn 1.22.22 | 16.69s (15.44s–20.31s) | 11.00s (10.40s–11.19s) | 2.08s (1.82s–2.36s) | 2.38s (2.30s–2.42s) | 208ms (203ms–208ms) | 1.01s (992ms–1.80s) | 379 |
+| bun 1.5.0 | 2.69s (1.90s–4.03s) | 1.61s (1.48s–3.99s) | 312ms (268ms–349ms) | 334ms (312ms–350ms) | 15ms (15ms–15ms) | 127ms (127ms–223ms) | 365 |
+
+**express**
+
+| Tool | cold | ci | warm | ci-cached | noop | add | Packages |
+|---|---|---|---|---|---|---|---|
+| opal 0.6.0-rc.1 | 940ms (703ms–2.59s) | 1.17s (441ms–2.43s) | 16ms (15ms–21ms) | 21ms (16ms–21ms) | 10ms (10ms–15ms) | 218ms (142ms–1.40s) | 65 |
+| npm 12.2.3 | 1.89s (1.51s–2.57s) | 766ms (527ms–998ms) | 319ms (319ms–345ms) | 355ms (345ms–360ms) | 238ms (238ms–243ms) | 521ms (390ms–648ms) | 65 |
+| pnpm 12.30.1 | 587ms (498ms–956ms) | 672ms (552ms–878ms) | 54ms (46ms–82ms) | 57ms (53ms–62ms) | 16ms (15ms–16ms) | 234ms (229ms–329ms) | 65 |
+| yarn 1.22.22 | 1.47s (1.15s–1.93s) | 805ms (745ms–974ms) | 234ms (233ms–258ms) | 260ms (251ms–264ms) | 142ms (142ms–147ms) | 380ms (362ms–912ms) | 65 |
+| bun 1.5.0 | 602ms (373ms–805ms) | 602ms (172ms–1.13s) | 10ms (10ms–11ms) | 11ms (10ms–15ms) | 5ms (5ms–5ms) | 117ms (116ms–208ms) | 65 |
+
+Raw samples: [`results/next-20261223-212243.json`](./results/next-20261223-212243.json), [`results/express-20261223-211307.json`](./results/express-20261223-211307.json).
+
+A third machine, in the same data centre, was given up on. Its network was worse: an express install took from 4 to 24 seconds with bun and from 6 to 14 with opal, and a check of its connections didn't finish. The run was stopped during the Next.js cold installs and nothing from it is published. Opal's median was the slowest of the five for an express ci install there, 9.62s against bun's 3.88s and pnpm's 1.10s. Why it does worse than they do on a network that loses packets hasn't been looked into.
+
+### Against the targets for 0.6.0
+
+The targets were set against bun on the Xeon machine [below](#results-2026-12-13-opal-043-on-two-linux-servers), which is no longer available. These are the same comparisons on the Maryland machine, whose processor is slower: bun's Next.js ci install takes 2.22s here and took 762ms there.
+
+| Target | On the disk | In memory |
+|---|---|---|
+| Next.js cold within 1.5× of bun | **1.67×: missed** | 1.34×: met |
+| Next.js warm within 1.5× of bun | 0.87×: met | 1.03×: met |
+| React cold within 1.5× of bun, about 0.5s | 1.23×, 0.53s: met | 1.22×, 0.50s: met |
+| Next.js ci at or under 1.8s | **3.95s: missed** | **1.82s: missed** |
+| Next.js cold on a pod disk at or under 5s | 4.97s, and 2.79s on the slow disk: met | |
+| Kill test passes as before | [100 of 100](#the-kill-test): met | |
+
+### What these show
+
+- **Faster than npm in every scenario but one**, by 1.7× or more on the Next.js app. The one is express ci on the slow disk, 1.17s against 766ms, on the network that was losing packets. The ranges of `add` overlap there too.
+- **A Next.js reinstall is faster than bun's on both disks**, 518ms against 598ms and 227ms against 312ms, and level with it in memory. On the machine under [Installing with 0.6.0](#installing-with-060) bun was ahead, 139ms against 191ms.
+- **bun is ahead in everything else** on the disks, and pnpm 12 on the Next.js app in all but the reinstalls, and `add` on the slow disk. bun's lead on a first install and in ci is 1.7× and 1.8× on the disk and 1.3× in memory.
+- **A no-op is 5.9× slower than bun's** on the Next.js app, on the disk and in memory alike, so the disk isn't why.
+
 ## Results: 2026-12-23, opal 0.5.0
 
 Tool versions: opal 0.5.0, npm 12.2.3, pnpm 12.30.1, yarn 1.22.22, bun 1.5.0, Node 24.19.0: the newest of each that day. Opal is the `opal-linux-x64` asset from the [v0.5.0 release](https://github.com/saintparish4/opal/releases/tag/v0.5.0); the SHA-256 of the `opal` inside it is `876d77144072d2ce9e719ffe277994a8e8100a1c08bf8c9341d5ef4e9e7ac056`. pnpm 12 is a native binary and was run as one, where the tables below ran pnpm 11 through Node.
 
-Laptop: AMD Ryzen 5 5625U (WSL limited to 8 of 12 threads), 16 GB RAM, Linux under WSL2, on mains power. Every scenario ran five times, and all 300 runs passed. These are the numbers the site's charts show. Raw samples: [`results/express-20261223-124749.json`](./results/express-20261223-124749.json), [`results/next-20261223-131608.json`](./results/next-20261223-131608.json).
+Laptop: AMD Ryzen 5 5625U (WSL limited to 8 of 12 threads), 16 GB RAM, Linux under WSL2, on mains power. Every scenario ran five times, and all 300 runs passed. Raw samples: [`results/express-20261223-124749.json`](./results/express-20261223-124749.json), [`results/next-20261223-131608.json`](./results/next-20261223-131608.json).
 
 **express** (65 packages)
 
@@ -113,6 +256,64 @@ Laptop: AMD Ryzen 5 5625U (WSL limited to 8 of 12 threads), 16 GB RAM, Linux und
 - **Adding a package:** Opal's first Next.js round took 10.07s and the rest about half a second. The first finds no registry metadata cached and fetches it for the whole tree; the median hides that round.
 - **Disk:** a second copy of the Next.js app costs 10.8 MB with Opal, 8.4 MB with bun and 14.3 MB with pnpm, against 470 MB with npm.
 - **Memory:** bun uses the least on both. Opal is second on express, and on Next.js it is fourth of the five: it keeps every package's metadata in memory while it resolves.
+
+## Results: 2026-12-13, opal 0.4.3 on two Linux servers
+
+These were the README's tables until 0.6.0-rc.1.
+
+Opal 0.4.3 (the `opal-linux-x64.tar.gz` release binary) against npm, pnpm, and bun, each installing the same `package.json`. Measured on 2026-12-13 with [`benchmarks/compare-pms.py`](./compare-pms.py) on two native Linux machines: a virtual machine on ext4, and a Runpod pod in Iceland on a shared host. Both are close to the npm registry. They differ most in how long their disks take to sync a file to storage (fsync). Each cell is the median of 5 runs, with the fastest in bold.
+
+### Machine A: Xeon virtual machine
+
+8 vCPU Intel Xeon virtual machine, 16 GB RAM, Debian 13, ext4 (fsync median 0.10 ms), about 29 ms to the registry's first byte. Tools: opal 0.4.3 (release binary), npm 12.2.3, pnpm 12.29.0, bun 1.4.5, Node 24.22.3. Every run passed.
+
+**express** (`{"dependencies": {"express": "^5"}}`, 65–70 packages)
+
+| | cold | ci | warm | noop |
+|---|---|---|---|---|
+| opal 0.4.3 | 315 ms | 148 ms | 26 ms | 10 ms |
+| npm 12.2.3 | 1.13 s | 680 ms | 459 ms | 320 ms |
+| pnpm 12.29.0 | 289 ms | 234 ms | 46 ms | 16 ms |
+| bun 1.4.5 | **173 ms** | **92 ms** | **10 ms** | **5 ms** |
+
+**Next.js 16.3.2**, the `create-next-app` defaults (362–383 packages, depending on the tool)
+
+| | cold | ci | warm | noop |
+|---|---|---|---|---|
+| opal 0.4.3 | 4.41 s | 3.10 s | 509 ms | 76 ms |
+| npm 12.2.3 | 13.04 s | 5.87 s | 4.79 s | 462 ms |
+| pnpm 12.29.0 | 2.35 s | 1.99 s | 208 ms | 16 ms |
+| bun 1.4.5 | **1.10 s** | **762 ms** | **92 ms** | **15 ms** |
+
+### Machine B: Runpod, Iceland
+
+Runpod cpu5c, AMD EPYC 9575F, 8 vCPU, 16 GB RAM, EUR-IS-1 (Iceland), shared host, Ubuntu 24.04. The container disk's fsync takes 1.55 ms one call at a time and 6.9 ms per call with 16 at once; the registry is about 24 ms away (TCP connect). Both were measured afterwards on a fresh pod of the same type. Harness at commit `5b71e39`. Tools: opal 0.4.3 (release binary), npm 12.2.3, pnpm 12.29.0 (run as the native `@pnpm/exe` binary), bun 1.4.5, Node 24.22.3. 240 of 240 runs passed. Every run, with the machine's details, is in [benchmarks/results/compare-pms-runpod-20261213.md](./results/compare-pms-runpod-20261213.md).
+
+**express**
+
+| | cold | ci | warm | noop |
+|---|---|---|---|---|
+| opal 0.4.3 | 1.65 s | 868 ms | 118 ms | 17 ms |
+| npm 12.2.3 | 2.41 s | 741 ms | 327 ms | 207 ms |
+| pnpm 12.29.0 | 919 ms | 586 ms | 49 ms | 16 ms |
+| bun 1.4.5 | **715 ms** | **325 ms** | **11 ms** | **5 ms** |
+
+**Next.js 16.3.2**
+
+| | cold | ci | warm | noop | add |
+|---|---|---|---|---|---|
+| opal 0.4.3 | 20.46 s | 16.80 s | 1.26 s | 103 ms | 587 ms |
+| npm 12.2.3 | 16.88 s | 4.96 s | 3.63 s | 345 ms | 660 ms |
+| pnpm 12.29.0 | 2.81 s | 2.61 s | 417 ms | 17 ms | 549 ms |
+| bun 1.4.5 | **2.17 s** | **1.50 s** | **188 ms** | **16 ms** | **279 ms** |
+
+### What these show
+
+- **Reinstalls and no-op installs: faster than npm on both machines.** On warm reinstalls, opal was about 18× (express) and 9× (Next.js) faster than npm on machine A, and about 2.8× and 2.9× faster on machine B. On no-op installs, about 32× and 6× on machine A, and about 12× and 3.3× on machine B.
+- **Cold and CI installs depend on the machine.** On machine A, opal beat npm on cold and CI installs of both projects. On machine B, opal was still faster than npm on an express cold install, but slower than npm on express CI (868 ms against 741 ms) and on Next.js cold (20.46 s against 16.88 s) and CI (16.80 s against 4.96 s). The difference is the disk: 0.4.3 and 0.5.0 synced every file they stored, twice, and that pod's disk took 1.55 ms a time. 0.6.0 syncs once for many packages, and no longer waits for one step to finish before the next begins. On another pod of that type, a Next.js CI install takes 7.2 s with 0.5.0 and 1.5 s with 0.6.0, and a first install 10.5 s and 2.3 s ([details](#installing-with-060)).
+- **pnpm and bun are faster than opal in nearly every scenario.** Bun was faster than opal in every scenario on both machines. pnpm was faster than opal everywhere except express CI, warm and no-op on machine A; on machine B's express no-op, pnpm (16 ms) and opal (17 ms) were about level.
+- **The tools don't install exactly the same tree on Next.js.** On machine A, the harness counted 378–383 package directories for opal, against 362–372 for npm, pnpm and bun. Up to 0.5.0, opal didn't check `libc`, so on glibc Linux it also installed the musl builds of native packages that npm and pnpm skip. 0.6.0 skips them too. On machine A, opal's `node_modules` was the largest of the four: 581 MiB, against 461 MiB for pnpm, 468 MiB for bun and 470 MiB for npm. A second copy of the project added 11 MiB for opal, 8 MiB for bun, 14 MiB for pnpm, and 470 MiB for npm.
+- **Occasional stalls on machine A.** In the Next.js cold runs, 2 of opal's 5 runs and 1 of pnpm's 5 took 10–14 s instead of about 4 s and 2 s. Other Next.js CI runs of opal on the same machine that day stalled the same way, in a few runs out of several dozen. The cause wasn't found. The medians aren't affected, but the slowest run in a cell can be.
 
 ## Results: 2026-10-06, opal 0.4.0
 
@@ -426,6 +627,19 @@ For numbers comparable with the tables above, use a release binary rather than a
 A kill that arrives after the install has exited tested nothing, so kills are counted by where they landed, read from what was on disk at that moment: resolving (no `opal.lock` yet), fetching (lockfile written, `node_modules` not started), linking, or finished. **The number to quote is the kills that interrupted a running install, not the number of trials.**
 
 What it doesn't cover: a kill of the machine and not the process (power loss, where what reached the disk depends on fsync), a full disk, and two installs racing. The reference and the trials resolve minutes apart against a registry that can publish in between; a release inside a floating range would show up as a lockfile difference and is reported as a failed trial, not explained away.
+
+### Results: 2026-12-23, opal 0.6.0-rc.1
+
+The published pre-release, on the slow-disk pod described [above](#slow-disk-runpod-cpu5c-eur-is-1). Every trial converged.
+
+| Project | Trials converged | Kills | Interrupted a running install | Resolving | Fetching | Linking | After it exited |
+|---|---|---|---|---|---|---|---|
+| express (65 packages, clean install 0.6s) | 60 of 60 | 124 | 86 | 61 | 25 | 0 | 38 |
+| Next.js (367 packages, clean install 2.8s) | 40 of 40 | 75 | 45 | 27 | 14 | 4 | 30 |
+
+Raw results: [`results/kill-express-20261223-212402.json`](./results/kill-express-20261223-212402.json), [`results/kill-next-20261223-212952.json`](./results/kill-next-20261223-212952.json).
+
+That is 131 kills that interrupted a running install, and a clean tree after every one: 645 with every run below.
 
 ### Results: 2026-12-23, 0.6.0 with everything in it
 

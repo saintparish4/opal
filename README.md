@@ -14,7 +14,7 @@
 - **One binary for the everyday commands.** Install, add and remove dependencies, run scripts, run a file, bundle, and run tests, without installing a separate tool for each.
 - **Installs that match npm's.** Opal picks the versions npm would, with a few [documented differences](#limitations), and lays out `node_modules` the way npm does, so Node loads it as usual.
 - **A shared store.** Files are hardlinked into `node_modules` from one content-addressed store shared by all your projects. A second copy of the same project adds little disk space (see [Benchmarks](#benchmarks)).
-- **Faster than npm on reinstalls.** On two native Linux machines, Opal was faster than npm on warm reinstalls and no-op installs. Cold and CI installs depend on the machine's storage: on a shared cloud pod whose disk is slow to sync files, Opal was slower than npm on a large app. Bun and pnpm were faster than Opal in nearly every scenario. The numbers and the method are in [Benchmarks](#benchmarks).
+- **Faster than npm at installing.** On two cloud machines, the 0.6.0 release candidate installed a Next.js app faster than npm in every scenario: 18 to 19× on a reinstall, 4 to 6× on a first install, and 2× in CI. v0.5.0, the current release, is slower than that. Bun is faster than Opal in most scenarios, and pnpm in several (see [Benchmarks](#benchmarks)).
 - **Checked against the originals.** Resolution is cross-checked against npm's, `opal run` against `npm run`, the runtime against Node's output, and `opal test` against Jest and Vitest. Where Opal differs, the difference is written down.
 
 ## Install
@@ -206,7 +206,7 @@ How fast it is: on esbuild's three.js benchmark (3,701 files), a rebuild with th
 
 ## Benchmarks
 
-Opal 0.4.3 (the `opal-linux-x64.tar.gz` release binary) against npm, pnpm, and bun, each installing the same `package.json`. Measured on 2026-12-13 with [`benchmarks/compare-pms.py`](./benchmarks/compare-pms.py) on two native Linux machines: a virtual machine on ext4, and a Runpod pod in Iceland on a shared host. Both are close to the npm registry. They differ most in how long their disks take to sync a file to storage (fsync). Each cell is the median of 5 runs, with the fastest in bold.
+Opal 0.6.0-rc.1, the published release candidate, against npm, pnpm, yarn and bun, each installing the same `package.json`. Measured on 2026-12-23 with [`benchmarks/compare-pms.py`](./benchmarks/compare-pms.py) on two cloud machines, one with a fast disk and one with a slow one. Each cell is the median of 5 runs, with the fastest in bold. `install.sh` installs v0.5.0 until 0.6.0 is out, and v0.5.0 is slower than this: see [against 0.5.0](#against-050).
 
 Scenarios:
 
@@ -216,57 +216,63 @@ Scenarios:
 - **noop**: everything already installed
 - **add**: one new dependency added to an installed project
 
-### Machine A: Xeon virtual machine
+### Fast disk: Runpod, Maryland
 
-8 vCPU Intel Xeon virtual machine, 16 GB RAM, Debian 13, ext4 (fsync median 0.10 ms), about 29 ms to the registry's first byte. Tools: opal 0.4.3 (release binary), npm 12.2.3, pnpm 12.29.0, bun 1.4.5, Node 24.22.3. Every run passed.
+Runpod cpu3g, 8 vCPU of an AMD EPYC 7702P, 32 GB RAM, US-MD-1, shared host, Ubuntu 24.04. A sync to disk takes 0.12 ms, and the registry is 2 to 3 ms away. Node 24.19.0. All 300 runs passed.
 
-**express** (`{"dependencies": {"express": "^5"}}`, 65–70 packages)
+**Next.js 16.3.2**, the `create-next-app` defaults (362–379 packages, depending on the tool)
 
-| | cold | ci | warm | noop |
-|---|---|---|---|---|
-| opal 0.4.3 | 315 ms | 148 ms | 26 ms | 10 ms |
-| npm 12.2.3 | 1.13 s | 680 ms | 459 ms | 320 ms |
-| pnpm 12.29.0 | 289 ms | 234 ms | 46 ms | 16 ms |
-| bun 1.4.5 | **173 ms** | **92 ms** | **10 ms** | **5 ms** |
+| | cold | ci | warm | noop | add |
+|---|---|---|---|---|---|
+| opal 0.6.0-rc.1 | 4.97 s | 3.95 s | **518 ms** | 212 ms | 493 ms |
+| npm 12.2.3 | 21.08 s | 9.41 s | 9.69 s | 852 ms | 923 ms |
+| pnpm 12.30.1 | 3.63 s | 3.37 s | 682 ms | 42 ms | 454 ms |
+| yarn 1.22.22 | 28.62 s | 19.81 s | 4.68 s | 422 ms | 2.00 s |
+| bun 1.5.0 | **2.97 s** | **2.22 s** | 598 ms | **36 ms** | **108 ms** |
 
-**Next.js 16.3.2**, the `create-next-app` defaults (362–383 packages, depending on the tool)
+**express** (`{"dependencies": {"express": "^5"}}`, 65 packages)
 
-| | cold | ci | warm | noop |
-|---|---|---|---|---|
-| opal 0.4.3 | 4.41 s | 3.10 s | 509 ms | 76 ms |
-| npm 12.2.3 | 13.04 s | 5.87 s | 4.79 s | 462 ms |
-| pnpm 12.29.0 | 2.35 s | 1.99 s | 208 ms | 16 ms |
-| bun 1.4.5 | **1.10 s** | **762 ms** | **92 ms** | **15 ms** |
+| | cold | ci | warm | noop | add |
+|---|---|---|---|---|---|
+| opal 0.6.0-rc.1 | 308 ms | 272 ms | 36 ms | 27 ms | 89 ms |
+| npm 12.2.3 | 1.70 s | 1.10 s | 729 ms | 497 ms | 611 ms |
+| pnpm 12.30.1 | 403 ms | 403 ms | 121 ms | 36 ms | 192 ms |
+| yarn 1.22.22 | 1.31 s | 1.09 s | 542 ms | 323 ms | 633 ms |
+| bun 1.5.0 | **211 ms** | **153 ms** | **24 ms** | **11 ms** | **67 ms** |
 
-### Machine B: Runpod, Iceland
+### Slow disk: Runpod, Iceland
 
-Runpod cpu5c, AMD EPYC 9575F, 8 vCPU, 16 GB RAM, EUR-IS-1 (Iceland), shared host, Ubuntu 24.04. The container disk's fsync takes 1.55 ms one call at a time and 6.9 ms per call with 16 at once; the registry is about 24 ms away (TCP connect). Both were measured afterwards on a fresh pod of the same type. Harness at commit `5b71e39`. Tools: opal 0.4.3 (release binary), npm 12.2.3, pnpm 12.29.0 (run as the native `@pnpm/exe` binary), bun 1.4.5, Node 24.22.3. 240 of 240 runs passed. Every run, with the machine's details, is in [benchmarks/results/compare-pms-runpod-20261213.md](./benchmarks/results/compare-pms-runpod-20261213.md).
-
-**express**
-
-| | cold | ci | warm | noop |
-|---|---|---|---|---|
-| opal 0.4.3 | 1.65 s | 868 ms | 118 ms | 17 ms |
-| npm 12.2.3 | 2.41 s | 741 ms | 327 ms | 207 ms |
-| pnpm 12.29.0 | 919 ms | 586 ms | 49 ms | 16 ms |
-| bun 1.4.5 | **715 ms** | **325 ms** | **11 ms** | **5 ms** |
+Runpod cpu5c, 8 vCPU of an AMD EPYC 4564P, 16 GB RAM, EUR-IS-1, Ubuntu 24.04. A sync to disk takes 1.44 ms, twelve times as long, and the registry is 22 ms away. The host was busy with other work and its network was losing about one connection in fifteen when checked afterwards, so the ranges are wide: they are in [BENCHMARKS.md](./benchmarks/BENCHMARKS.md#results-2026-12-23-opal-060-rc1).
 
 **Next.js 16.3.2**
 
 | | cold | ci | warm | noop | add |
 |---|---|---|---|---|---|
-| opal 0.4.3 | 20.46 s | 16.80 s | 1.26 s | 103 ms | 587 ms |
-| npm 12.2.3 | 16.88 s | 4.96 s | 3.63 s | 345 ms | 660 ms |
-| pnpm 12.29.0 | 2.81 s | 2.61 s | 417 ms | 17 ms | 549 ms |
-| bun 1.4.5 | **2.17 s** | **1.50 s** | **188 ms** | **16 ms** | **279 ms** |
+| opal 0.6.0-rc.1 | 2.79 s | 2.57 s | **227 ms** | 105 ms | 316 ms |
+| npm 12.2.3 | 15.64 s | 5.15 s | 4.17 s | 380 ms | 526 ms |
+| pnpm 12.30.1 | **2.37 s** | 2.35 s | 413 ms | 15 ms | 403 ms |
+| yarn 1.22.22 | 16.69 s | 11.00 s | 2.08 s | 208 ms | 1.01 s |
+| bun 1.5.0 | 2.69 s | **1.61 s** | 312 ms | **15 ms** | **127 ms** |
+
+### Against 0.5.0
+
+The same Next.js app on the Maryland machine, the two releases taking turns, medians of 5:
+
+| | cold | ci | warm |
+|---|---|---|---|
+| opal 0.5.0 | 8.41 s | 6.46 s | 1.80 s |
+| opal 0.6.0-rc.1 | **4.81 s** | **4.34 s** | **500 ms** |
+
+The slower the disk, the more it gains. 0.5.0 synced every file it stored, twice; 0.6.0 syncs once for many packages. On another pod in Iceland, a cold install went from 10.53 s to 2.33 s and a CI install from 7.18 s to 1.52 s.
 
 ### What these show
 
-- **Reinstalls and no-op installs: faster than npm on both machines.** On warm reinstalls, opal was about 18× (express) and 9× (Next.js) faster than npm on machine A, and about 2.8× and 2.9× faster on machine B. On no-op installs, about 32× and 6× on machine A, and about 12× and 3.3× on machine B.
-- **Cold and CI installs depend on the machine.** On machine A, opal beat npm on cold and CI installs of both projects. On machine B, opal was still faster than npm on an express cold install, but slower than npm on express CI (868 ms against 741 ms) and on Next.js cold (20.46 s against 16.88 s) and CI (16.80 s against 4.96 s). The difference is the disk: 0.4.3 and 0.5.0 synced every file they stored, twice, and that pod's disk took 1.55 ms a time. 0.6.0 syncs once for many packages, and no longer waits for one step to finish before the next begins. On another pod of that type, a Next.js CI install takes 7.2 s with 0.5.0 and 1.5 s with 0.6.0, and a first install 10.5 s and 2.3 s ([details](./benchmarks/BENCHMARKS.md#installing-with-060)).
-- **pnpm and bun are faster than opal in nearly every scenario.** Bun was faster than opal in every scenario on both machines. pnpm was faster than opal everywhere except express CI, warm and no-op on machine A; on machine B's express no-op, pnpm (16 ms) and opal (17 ms) were about level.
-- **The tools don't install exactly the same tree on Next.js.** On machine A, the harness counted 378–383 package directories for opal, against 362–372 for npm, pnpm and bun. Up to 0.5.0, opal didn't check `libc`, so on glibc Linux it also installed the musl builds of native packages that npm and pnpm skip. 0.6.0 skips them too. On machine A, opal's `node_modules` was the largest of the four: 581 MiB, against 461 MiB for pnpm, 468 MiB for bun and 470 MiB for npm. A second copy of the project added 11 MiB for opal, 8 MiB for bun, 14 MiB for pnpm, and 470 MiB for npm.
-- **Occasional stalls on machine A.** In the Next.js cold runs, 2 of opal's 5 runs and 1 of pnpm's 5 took 10–14 s instead of about 4 s and 2 s. Other Next.js CI runs of opal on the same machine that day stalled the same way, in a few runs out of several dozen. The cause wasn't found. The medians aren't affected, but the slowest run in a cell can be.
+- **Faster than npm in every scenario above.** On the fast disk, a Next.js reinstall is 19× faster, a first install 4.2× and a CI install 2.4×. On the slow one they are 18×, 5.6× and 2.0×. Up to 0.5.0, npm was faster at CI installs of a large app. The one time npm was ahead was a CI install of express on the Iceland machine, 766 ms against 1.17 s, which on that network took opal anything from 0.44 s to 2.43 s.
+- **A Next.js reinstall is the one scenario where opal is the fastest of the five**, on both machines. That isn't true everywhere: on a third machine bun took 139 ms and opal 191 ms.
+- **bun is faster in everything else, and pnpm in several.** On the fast disk, bun is 1.7× faster on a first install of the Next.js app and 1.8× on a CI install. A lot of that is the disk: with everything in memory both are 1.3×. A file opal has stored is on the disk before opal trusts it, and bun doesn't wait for that.
+- **Finding nothing to do is where opal is furthest behind**: 212 ms on the Next.js app, against 36 ms for bun and 42 ms for pnpm.
+- **Disk.** A second copy of the Next.js app adds 5.4 MB with opal, 3.0 MB with bun and 4.1 MB with pnpm, against 465 MB with npm and 593 MB with yarn.
+- **Memory.** A first install of express peaks at 39 MB, second lowest of the five. On the Next.js app it is 630 MB, more than npm's 487 MB and bun's 282 MB.
 
 ### Method
 
@@ -276,14 +282,14 @@ Runpod cpu5c, AMD EPYC 9575F, 8 vCPU, 16 GB RAM, EUR-IS-1 (Iceland), shared host
 - **Correctness**: after every run, the installed tree has to pass a `require` check.
 - **Rounds**: 5 per scenario.
 
-Absolute times depend on the machine and the network, so compare tools within one table, not across tables or machines. The harness also measures CI with a restored cache, adding a package, and disk usage; the full method and earlier results, including yarn, are in [benchmarks/BENCHMARKS.md](./benchmarks/BENCHMARKS.md).
+Absolute times depend on the machine and the network, so compare tools within one table, not across tables or machines. The harness also measures CI with a restored cache; that, the ranges, the full method and earlier results, 0.4.3 on a Xeon machine among them, are in [benchmarks/BENCHMARKS.md](./benchmarks/BENCHMARKS.md).
 
 To reproduce:
 
 ```sh
-# install the v0.4.3 release binary, plus npm, pnpm and bun
+# install opal v0.6.0-rc.1, npm, pnpm, yarn and bun
 for p in express next; do
-  python3 benchmarks/compare-pms.py $p --opal "$(command -v opal)" --tools opal,npm,pnpm,bun \
+  python3 benchmarks/compare-pms.py $p --opal "$(command -v opal)" --tools opal,npm,pnpm,yarn,bun \
     --rounds cold=5,ci=5,warm=5,ci-cached=5,noop=5,add=5
 done
 ```

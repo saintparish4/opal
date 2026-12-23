@@ -1,0 +1,769 @@
+{
+  "meta": {
+    "project": "next",
+    "date": "2026-12-23T21:24:07",
+    "host": "Linux 6.8.0-138-generic, 32 threads",
+    "seed": 1973552194,
+    "trials": 40,
+    "opal_binary": {
+      "path": "/root/.opal/bin/opal",
+      "sha256": "be4bbec9181b46312b10f0546222fe1d8031690ed3b32b191238d83a80763ad6"
+    },
+    "opal_version": "opal 0.6.0-rc.1",
+    "clean_install_seconds": 2.771,
+    "reference_paths": 24118
+  },
+  "summary": {
+    "kills": 75,
+    "interrupted": 45,
+    "landed": {
+      "fetching": 14,
+      "finished": 30,
+      "resolving": 27,
+      "linking": 4
+    },
+    "trials_converged": 40
+  },
+  "trials": [
+    {
+      "trial": 1,
+      "kills": [
+        {
+          "after_seconds": 3.39,
+          "landed": "fetching"
+        },
+        {
+          "after_seconds": 0.921,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 2,
+      "kills": [
+        {
+          "after_seconds": 1.872,
+          "landed": "fetching"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 3,
+      "kills": [
+        {
+          "after_seconds": 0.169,
+          "landed": "resolving"
+        },
+        {
+          "after_seconds": 2.804,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 4,
+      "kills": [
+        {
+          "after_seconds": 0.295,
+          "landed": "resolving"
+        },
+        {
+          "after_seconds": 1.323,
+          "landed": "resolving"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 5,
+      "kills": [
+        {
+          "after_seconds": 0.511,
+          "landed": "resolving"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 6,
+      "kills": [
+        {
+          "after_seconds": 2.29,
+          "landed": "fetching"
+        },
+        {
+          "after_seconds": 0.112,
+          "landed": "fetching"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 7,
+      "kills": [
+        {
+          "after_seconds": 2.599,
+          "landed": "linking"
+        },
+        {
+          "after_seconds": 0.458,
+          "landed": "linking"
+        },
+        {
+          "after_seconds": 2.976,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 8,
+      "kills": [
+        {
+          "after_seconds": 2.019,
+          "landed": "fetching"
+        },
+        {
+          "after_seconds": 1.731,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 3.044,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 9,
+      "kills": [
+        {
+          "after_seconds": 1.745,
+          "landed": "fetching"
+        },
+        {
+          "after_seconds": 2.647,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 10,
+      "kills": [
+        {
+          "after_seconds": 2.703,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 3.207,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 11,
+      "kills": [
+        {
+          "after_seconds": 1.32,
+          "landed": "resolving"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 12,
+      "kills": [
+        {
+          "after_seconds": 1.753,
+          "landed": "fetching"
+        },
+        {
+          "after_seconds": 0.36,
+          "landed": "fetching"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 13,
+      "kills": [
+        {
+          "after_seconds": 2.526,
+          "landed": "linking"
+        },
+        {
+          "after_seconds": 2.823,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 14,
+      "kills": [
+        {
+          "after_seconds": 1.338,
+          "landed": "resolving"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 15,
+      "kills": [
+        {
+          "after_seconds": 3.098,
+          "landed": "resolving"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 16,
+      "kills": [
+        {
+          "after_seconds": 1.236,
+          "landed": "resolving"
+        },
+        {
+          "after_seconds": 1.445,
+          "landed": "fetching"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 17,
+      "kills": [
+        {
+          "after_seconds": 1.354,
+          "landed": "resolving"
+        },
+        {
+          "after_seconds": 1.609,
+          "landed": "fetching"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 18,
+      "kills": [
+        {
+          "after_seconds": 2.793,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 1.565,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 19,
+      "kills": [
+        {
+          "after_seconds": 0.865,
+          "landed": "resolving"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 20,
+      "kills": [
+        {
+          "after_seconds": 0.096,
+          "landed": "resolving"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 21,
+      "kills": [
+        {
+          "after_seconds": 0.409,
+          "landed": "resolving"
+        },
+        {
+          "after_seconds": 3.41,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 3.199,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 22,
+      "kills": [
+        {
+          "after_seconds": 0.64,
+          "landed": "resolving"
+        },
+        {
+          "after_seconds": 2.278,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 3.198,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 23,
+      "kills": [
+        {
+          "after_seconds": 3.32,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 1.248,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 24,
+      "kills": [
+        {
+          "after_seconds": 0.058,
+          "landed": "resolving"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 25,
+      "kills": [
+        {
+          "after_seconds": 0.49,
+          "landed": "resolving"
+        },
+        {
+          "after_seconds": 3.082,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 3.149,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 26,
+      "kills": [
+        {
+          "after_seconds": 3.019,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 27,
+      "kills": [
+        {
+          "after_seconds": 0.26,
+          "landed": "resolving"
+        },
+        {
+          "after_seconds": 3.129,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 28,
+      "kills": [
+        {
+          "after_seconds": 0.063,
+          "landed": "resolving"
+        },
+        {
+          "after_seconds": 0.727,
+          "landed": "resolving"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 29,
+      "kills": [
+        {
+          "after_seconds": 3.122,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 0.658,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 30,
+      "kills": [
+        {
+          "after_seconds": 3.028,
+          "landed": "fetching"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 31,
+      "kills": [
+        {
+          "after_seconds": 0.456,
+          "landed": "resolving"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 32,
+      "kills": [
+        {
+          "after_seconds": 1.296,
+          "landed": "resolving"
+        },
+        {
+          "after_seconds": 0.527,
+          "landed": "fetching"
+        },
+        {
+          "after_seconds": 1.572,
+          "landed": "linking"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 33,
+      "kills": [
+        {
+          "after_seconds": 0.139,
+          "landed": "resolving"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 34,
+      "kills": [
+        {
+          "after_seconds": 1.508,
+          "landed": "resolving"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 35,
+      "kills": [
+        {
+          "after_seconds": 0.685,
+          "landed": "resolving"
+        },
+        {
+          "after_seconds": 3.12,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 3.415,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 36,
+      "kills": [
+        {
+          "after_seconds": 1.016,
+          "landed": "resolving"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 37,
+      "kills": [
+        {
+          "after_seconds": 1.022,
+          "landed": "resolving"
+        },
+        {
+          "after_seconds": 1.999,
+          "landed": "fetching"
+        },
+        {
+          "after_seconds": 3.253,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 38,
+      "kills": [
+        {
+          "after_seconds": 2.324,
+          "landed": "fetching"
+        },
+        {
+          "after_seconds": 2.12,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 39,
+      "kills": [
+        {
+          "after_seconds": 1.325,
+          "landed": "resolving"
+        },
+        {
+          "after_seconds": 2.064,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    },
+    {
+      "trial": 40,
+      "kills": [
+        {
+          "after_seconds": 1.174,
+          "landed": "resolving"
+        },
+        {
+          "after_seconds": 3.125,
+          "landed": "finished"
+        },
+        {
+          "after_seconds": 3.194,
+          "landed": "finished"
+        }
+      ],
+      "recovery_exit": 0,
+      "cache_verified": true,
+      "runs": true,
+      "differing_paths": 0,
+      "differences": [],
+      "converged": true
+    }
+  ]
+}
