@@ -214,6 +214,11 @@ jobs:
   # the release like any other. Put this target back in the matrix above
   # when macOS runners start on time.
   #
+  # Such a job's result, as `needs` gives it, is `abandoned`. The API and the
+  # run's page say `cancelled`, which here would be a job someone cancelled,
+  # and GitHub's documentation lists only that. Seen in `needs` as the
+  # "CI succeeded" job of run 51205823612 printed it.
+  #
   # Pinned to the release the x64 build uses, never macos-latest, for the
   # reason the Linux targets pin theirs: a release shouldn't change builder
   # because a label moved. The pin does not get a runner sooner.
@@ -250,7 +255,7 @@ jobs:
           && github.event_name == 'push'
           && needs.build.result == 'success'
           && (needs.build-apple-silicon.result == 'success'
-              || (needs.build-apple-silicon.result == 'cancelled'
+              || (needs.build-apple-silicon.result == 'abandoned'
                   && fromJSON(github.run_attempt) >= 8)) }}
     runs-on: ubuntu-latest
     permissions:
@@ -292,7 +297,7 @@ jobs:
           && (needs.attest.result == 'success'
               || (github.event_name != 'push'
                   && (needs.build-apple-silicon.result == 'success'
-                      || needs.build-apple-silicon.result == 'cancelled'))) }}
+                      || needs.build-apple-silicon.result == 'abandoned'))) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -322,7 +327,7 @@ jobs:
         run: |
           set -euo pipefail
           targets=(linux-x64 linux-arm64 macos-x64)
-          if [ "$APPLE_SILICON" != cancelled ]; then
+          if [ "$APPLE_SILICON" != abandoned ]; then
             targets+=(macos-arm64)
           fi
           for asset in "${targets[@]}"; do
@@ -331,7 +336,7 @@ jobs:
               exit 1
             fi
           done
-          if [ "$APPLE_SILICON" = cancelled ]; then
+          if [ "$APPLE_SILICON" = abandoned ]; then
             last="$(gh api "repos/$GH_REPO/releases?per_page=50" --jq \
               "[.[] | select((.prerelease or .draft) | not) | select(any(.assets[]; .name == \"${BIN_NAME}-macos-arm64.tar.gz\"))][0].tag_name")"
             {
