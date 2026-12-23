@@ -56,8 +56,13 @@ impl ProjectIndex {
     pub fn record(&self, project_root: &Path) -> Result<(), ProjectError> {
         let canonical = canonical(project_root);
         let path = self.entry_path(&canonical);
-        write_atomic(&path, format!("{}\n", canonical.display()).as_bytes(), None)
-            .map_err(|source| ProjectError::io(path, source))
+        let entry = format!("{}\n", canonical.display());
+        // Every install but a project's first finds this here already, and
+        // writing it takes two syncs.
+        if std::fs::read(&path).is_ok_and(|recorded| recorded == entry.as_bytes()) {
+            return Ok(());
+        }
+        write_atomic(&path, entry.as_bytes(), None).map_err(|source| ProjectError::io(path, source))
     }
 
     pub fn forget(&self, project_root: &Path) -> Result<(), ProjectError> {

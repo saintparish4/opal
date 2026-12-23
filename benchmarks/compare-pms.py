@@ -193,8 +193,12 @@ def tool_table(opal, pnpm, cache):
 def remove(path):
     if not path.exists() and not path.is_symlink():
         return
-    # CAS objects and the trees linked from them are read-only.
-    subprocess.run(["chmod", "-R", "u+w", path], stderr=subprocess.DEVNULL)
+    # Directories only: it is they that have to be writable for their files to
+    # be removed. The files can be hardlinks into a tool's store, and opal
+    # takes one whose mode has changed for one that has been written to, and
+    # hashes it again. That was in every reinstall timed before 2026-12-23.
+    subprocess.run(["find", path, "-type", "d", "!", "-perm", "-u+w",
+                    "-exec", "chmod", "u+w", "{}", "+"], stderr=subprocess.DEVNULL)
     subprocess.run(["rm", "-rf", path], check=True)
 
 
