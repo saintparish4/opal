@@ -38,7 +38,7 @@ The Linux binaries need glibc 2.34 or newer (Ubuntu 22.04+, Debian 12+, Fedora 3
 curl -fsSL https://opalx.dev/install.sh | bash
 
 # a specific version
-curl -fsSL https://opalx.dev/install.sh | OPAL_VERSION=v0.4.3 bash
+curl -fsSL https://opalx.dev/install.sh | OPAL_VERSION=v0.5.0 bash
 
 # from source (prerequisites are in CONTRIBUTING.md)
 git clone https://github.com/saintparish4/opal && cd opal
