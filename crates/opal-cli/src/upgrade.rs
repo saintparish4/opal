@@ -578,6 +578,25 @@ mod tests {
         assert!(fixture.installed().contains("opal 0.5.0-rc.1"));
     }
 
+    /// 0.5.0-rc.2.1, a candidate between two: more fields sort after fewer,
+    /// and every one of them before the release.
+    #[test]
+    fn test_candidates_with_a_further_number_sort_between_their_neighbours() {
+        let order = ["0.4.3", "0.5.0-rc.2", "0.5.0-rc.2.1", "0.5.0-rc.3", "0.5.0"];
+        for pair in order.windows(2) {
+            assert!(version(pair[0]) < version(pair[1]), "{pair:?}");
+        }
+        let fixture = Fixture::new("0.5.0-rc.2.1");
+        fixture.latest("v0.5.0").release("v0.5.0", "0.5.0", false);
+        assert_eq!(
+            fixture.run(None, "0.5.0-rc.2.1").expect("upgrade"),
+            Outcome::Upgraded {
+                from: version("0.5.0-rc.2.1"),
+                to: version("0.5.0")
+            }
+        );
+    }
+
     #[test]
     fn test_a_release_candidate_upgrades_to_the_release_it_was_for() {
         let fixture = Fixture::new("0.5.0-rc.1");
