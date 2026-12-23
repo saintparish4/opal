@@ -23,7 +23,7 @@ use serde_json::value::RawValue;
 
 use crate::integrity::Integrity;
 use crate::manifest::Manifest;
-use crate::packuments::{self, PackumentCache, Record};
+use crate::packuments::{self, PackumentCache, Stored};
 use crate::parallel;
 use crate::semver::Version;
 
@@ -300,54 +300,105 @@ pub struct VersionMetadata {
     pub deprecated: Option<String>,
 }
 
+/// Where a version's entry is inside its packument's document.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Span {
+    pub start: usize,
+    pub length: usize,
+}
+
 #[derive(Clone, Debug)]
 pub struct Packument {
     pub name: String,
-    /// Every published version, with its entry left as raw JSON.
+    /// The document as the registry sent it.
+    body: Box<[u8]>,
+    /// Every published version, and where in `body` its entry is.
     ///
     /// A packument lists every version a package ever shipped — 130,000 of
     /// them across a Next.js tree's 418 packages — and resolution reads the
     /// body of exactly the one it picks. Eagerly building a `Manifest` for all
     /// of them cost 61s of a 4-minute install, plus 25s to free again, to
     /// answer a question that only needs the keys.
-    versions: BTreeMap<Version, Box<RawValue>>,
+    versions: BTreeMap<Version, Span>,
     pub dist_tags: BTreeMap<String, Version>,
 }
 
 /// The shape actually read off a registry response: version bodies stay as
-/// raw slices, so nothing below the top level is walked until it is wanted.
-#[derive(Deserialize)]
-struct RawPackument {
+/// slices of it, so nothing below the top level is walked until it is wanted.
+#[derive(Default, Deserialize)]
+struct RawPackument<'a> {
     #[serde(default, rename = "dist-tags")]
     dist_tags: BTreeMap<String, String>,
-    #[serde(default)]
-    versions: BTreeMap<String, Box<RawValue>>,
+    #[serde(borrow, default)]
+    versions: BTreeMap<String, &'a RawValue>,
 }
 
 impl Packument {
     pub fn parse(name: &str, bytes: &[u8]) -> Self {
-        let raw: RawPackument = serde_json::from_slice(bytes).unwrap_or(RawPackument {
-            dist_tags: BTreeMap::new(),
-            versions: BTreeMap::new(),
-        });
+        Self::of(name, bytes.to_vec())
+    }
 
+    /// [`Self::parse`], keeping `body` instead of copying it.
+    pub fn of(name: &str, body: Vec<u8>) -> Self {
+        let body = body.into_boxed_slice();
+        let raw: RawPackument<'_> = serde_json::from_slice(&body).unwrap_or_default();
+        let base = body.as_ptr() as usize;
+        // A version the registry lists but Opal cannot parse is skipped
+        // rather than fatal: one malformed entry must not make a package
+        // uninstallable. Only the key is examined here — whether the body
+        // is usable is decided when something asks for it.
+        let versions = raw
+            .versions
+            .into_iter()
+            .filter_map(|(text, entry)| {
+                let entry = entry.get();
+                let span = Span {
+                    start: entry.as_ptr() as usize - base,
+                    length: entry.len(),
+                };
+                Some((Version::parse(&text).ok()?, span))
+            })
+            .collect();
+        let dist_tags = raw
+            .dist_tags
+            .into_iter()
+            .filter_map(|(tag, text)| Some((tag, Version::parse(&text).ok()?)))
+            .collect();
         Self {
             name: name.to_string(),
-            // A version the registry lists but Opal cannot parse is skipped
-            // rather than fatal: one malformed entry must not make a package
-            // uninstallable. Only the key is examined here — whether the body
-            // is usable is decided when something asks for it.
-            versions: raw
-                .versions
-                .into_iter()
-                .filter_map(|(text, entry)| Some((Version::parse(&text).ok()?, entry)))
-                .collect(),
-            dist_tags: raw
-                .dist_tags
-                .into_iter()
-                .filter_map(|(tag, text)| Some((tag, Version::parse(&text).ok()?)))
-                .collect(),
+            body,
+            versions,
+            dist_tags,
         }
+    }
+
+    /// A packument whose versions were found on an earlier run. The caller
+    /// has checked that every span is inside `body`.
+    pub(crate) fn indexed(
+        name: &str,
+        body: Vec<u8>,
+        versions: BTreeMap<Version, Span>,
+        dist_tags: BTreeMap<String, Version>,
+    ) -> Self {
+        Self {
+            name: name.to_string(),
+            body: body.into_boxed_slice(),
+            versions,
+            dist_tags,
+        }
+    }
+
+    /// The registry's document, as it was sent.
+    pub fn body(&self) -> &[u8] {
+        &self.body
+    }
+
+    pub(crate) fn spans(&self) -> impl ExactSizeIterator<Item = (&Version, Span)> {
+        self.versions.iter().map(|(version, span)| (version, *span))
+    }
+
+    fn entry(&self, span: Span) -> &[u8] {
+        &self.body[span.start..span.start + span.length]
     }
 
     /// Published versions, in order. The whole answer to "which one satisfies
@@ -366,7 +417,7 @@ impl Packument {
     /// `dist`, no tarball, no usable integrity — which is the same leniency
     /// the eager parser applied, just deferred to the point of use.
     pub fn version(&self, version: &Version) -> Option<VersionMetadata> {
-        let entry: Value = serde_json::from_str(self.versions.get(version)?.get()).ok()?;
+        let entry: Value = serde_json::from_slice(self.entry(*self.versions.get(version)?)).ok()?;
         let distribution = entry.get("dist")?;
         let tarball = distribution.get("tarball").and_then(Value::as_str)?;
         let integrity = distribution
@@ -386,15 +437,38 @@ impl Packument {
             tarball: tarball.to_string(),
             integrity,
             manifest: Manifest::from_value(&entry),
-            // Empty is how a version gets un-deprecated, and npm tests the
-            // field for truthiness, so `""` has to read as not deprecated.
-            deprecated: entry
-                .get("deprecated")
-                .and_then(Value::as_str)
-                .filter(|message| !message.is_empty())
-                .map(str::to_string),
+            deprecated: deprecation(&entry),
         })
     }
+
+    /// Every deprecated version, with its message.
+    ///
+    /// Most entries don't mention the field at all, and looking for its name
+    /// is far cheaper than parsing 130,000 of them to find that out.
+    pub(crate) fn deprecations(&self) -> BTreeMap<&Version, String> {
+        let field = memchr::memmem::Finder::new(br#""deprecated""#);
+        self.versions
+            .iter()
+            .filter_map(|(version, span)| {
+                let entry = self.entry(*span);
+                field.find(entry)?;
+                let entry: Value = serde_json::from_slice(entry).ok()?;
+                Some((version, deprecation(&entry)?))
+            })
+            .collect()
+    }
+}
+
+/// The maintainer's message on a version's entry.
+///
+/// Empty is how a version gets un-deprecated, and npm tests the field for
+/// truthiness, so `""` has to read as not deprecated.
+fn deprecation(entry: &Value) -> Option<String> {
+    entry
+        .get("deprecated")
+        .and_then(Value::as_str)
+        .filter(|message| !message.is_empty())
+        .map(str::to_string)
 }
 
 /// `Sync` so a `&dyn Registry` can be handed to worker threads.
@@ -447,13 +521,14 @@ pub trait Registry: Sync {
         self.tarball(url)
     }
 
-    /// A packument if one is already here, and never a request.
+    /// What the registry says against installing `name@version`, if metadata
+    /// already here says anything, and never a request.
     ///
-    /// For facts worth reporting but not worth waiting for — a deprecation
-    /// notice on an install that the lockfile already answered. Going to the
-    /// network for those would undo the whole point of the metadata cache,
-    /// which is that a warm re-install makes no round trips at all.
-    fn cached_packument(&self, _name: &str) -> Option<Arc<Packument>> {
+    /// Worth reporting but not worth waiting for: going to the network for it
+    /// on an install that the lockfile already answered would undo the whole
+    /// point of the metadata cache, which is that a warm re-install makes no
+    /// round trips at all.
+    fn deprecation(&self, _name: &str, _version: &Version) -> Option<String> {
         None
     }
 }
@@ -609,18 +684,13 @@ impl NpmRegistry {
         }
     }
 
-    /// The bytes of a packument, from the freshest place that has them, and
-    /// whether they came from a record past its `max-age` without asking.
-    fn packument_bytes(
-        &self,
-        name: &str,
-        url: &str,
-        freshness: Freshness,
-    ) -> Result<(Vec<u8>, bool), RegistryError> {
+    /// A packument from the freshest place that has it, and whether it came
+    /// from a record past its `max-age` without asking.
+    fn obtain(&self, name: &str, freshness: Freshness) -> Result<(Packument, bool), RegistryError> {
         let cached = self
             .disk
             .as_ref()
-            .and_then(|disk| disk.get(&self.base, name));
+            .and_then(|disk| disk.load(&self.base, name));
 
         // Fresh enough, or the caller asked not to care: no round trip at all.
         // This is the case that turns a re-resolve from minutes into
@@ -630,18 +700,19 @@ impl NpmRegistry {
             (None, Freshness::Offline) => return Err(RegistryError::NotCached(name.to_string())),
             (None, _) => false,
             (Some(_), Freshness::PreferOffline | Freshness::Offline) => true,
-            (Some(record), Freshness::Revalidate) => record.is_fresh(SystemTime::now()),
+            (Some(stored), Freshness::Revalidate) => stored.is_fresh(SystemTime::now()),
         };
         if usable {
-            let record = cached.expect("a usable record is a record");
-            let stale = !record.is_fresh(SystemTime::now());
-            return Ok((record.body, stale));
+            let stored = cached.expect("a usable record is a record");
+            let stale = !stored.is_fresh(SystemTime::now());
+            return Ok((stored.packument, stale));
         }
 
+        let url = self.packument_url(name);
         let request = Request {
-            url,
+            url: &url,
             accept: Some(ABBREVIATED_PACKUMENT),
-            etag: cached.as_ref().and_then(|record| record.etag.as_deref()),
+            etag: cached.as_ref().and_then(|stored| stored.etag.as_deref()),
             observer: None,
             limit: self.limits.packument,
         };
@@ -653,22 +724,22 @@ impl NpmRegistry {
             Err(error) => return Err(error),
         };
 
-        let record = match (fetched, cached) {
+        let stored = match (fetched, cached) {
             // Confirmed still good: keep the body, restart its clock.
-            (Fetched::NotModified, Some(record)) => Record {
+            (Fetched::NotModified, Some(stored)) => Stored {
                 fetched: SystemTime::now(),
-                ..record
+                ..stored
             },
             // A 304 with nothing to apply it to should not happen, since the
             // request only carries a validator when there is a record.
             (Fetched::NotModified, None) => {
                 return Err(RegistryError::Transport {
-                    url: url.to_string(),
+                    url,
                     message: "server answered 304 for a request with no validator".to_string(),
                 });
             }
-            (Fetched::Fresh(response), _) => Record {
-                body: response.body,
+            (Fetched::Fresh(response), _) => Stored {
+                packument: Packument::of(name, response.body),
                 etag: response.etag,
                 fetched: SystemTime::now(),
                 max_age: response.max_age.unwrap_or(packuments::DEFAULT_MAX_AGE),
@@ -676,11 +747,11 @@ impl NpmRegistry {
         };
 
         if let Some(disk) = &self.disk {
-            disk.put(&self.base, name, &record);
+            disk.store(&self.base, name, &stored);
         }
         // Moved, not cloned: a packument is measured in megabytes, and this
         // path runs once per package in the tree.
-        Ok((record.body, false))
+        Ok((stored.packument, false))
     }
 
     /// Under `Revalidate`, a copy taken past its `max-age` without asking is
@@ -698,9 +769,8 @@ impl Registry for NpmRegistry {
         {
             return Ok(cached.packument);
         }
-        let url = self.packument_url(name);
-        let (bytes, stale) = self.packument_bytes(name, &url, self.freshness)?;
-        Ok(self.remember(name, Packument::parse(name, &bytes), self.unchecked(stale)))
+        let (packument, stale) = self.obtain(name, self.freshness)?;
+        Ok(self.remember(name, packument, self.unchecked(stale)))
     }
 
     fn settled_packument(&self, name: &str) -> Result<Arc<Packument>, RegistryError> {
@@ -711,25 +781,18 @@ impl Registry for NpmRegistry {
             Freshness::Revalidate => Freshness::PreferOffline,
             other => other,
         };
-        let url = self.packument_url(name);
-        let (bytes, stale) = self.packument_bytes(name, &url, freshness)?;
-        Ok(self.remember(name, Packument::parse(name, &bytes), self.unchecked(stale)))
+        let (packument, stale) = self.obtain(name, freshness)?;
+        Ok(self.remember(name, packument, self.unchecked(stale)))
     }
 
-    fn cached_packument(&self, name: &str) -> Option<Arc<Packument>> {
+    fn deprecation(&self, name: &str, version: &Version) -> Option<String> {
         if let Some(cached) = self.remembered(name) {
-            return Some(cached.packument);
+            return cached.packument.version(version)?.deprecated;
         }
         // Freshness is not consulted: a stale deprecation notice is a better
         // answer than a round trip, and this is the one caller that would
         // rather have nothing than wait.
-        let record = self.disk.as_ref()?.get(&self.base, name)?;
-        let stale = !record.is_fresh(SystemTime::now());
-        Some(self.remember(
-            name,
-            Packument::parse(name, &record.body),
-            self.unchecked(stale),
-        ))
+        self.disk.as_ref()?.deprecation(&self.base, name, version)
     }
 
     fn tarball(&self, url: &str) -> Result<Vec<u8>, RegistryError> {

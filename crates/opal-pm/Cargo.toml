@@ -12,6 +12,7 @@ autotests = false
 opal-core.workspace = true
 flate2.workspace = true
 libc.workspace = true
+memchr.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha1.workspace = true

@@ -19,11 +19,13 @@
 //! gained, and the next install would quietly drop it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use opal_core::atomic::{self, replace_atomic};
 use opal_core::fault::FaultPoint;
+use opal_core::path::NormalizedPath;
 
 use crate::edit::{self, AddRequest, Addition, EditError, Group};
 use crate::link::{self, Fetched, FetchedPackage, Layout, LinkError, LinkReport};
@@ -586,23 +588,22 @@ fn added_direct(
 
 /// What the registry says about the packages actually being installed.
 fn deprecations(registry: &dyn Registry, layout: &Layout) -> Vec<(PackageId, String)> {
-    let mut found: Vec<(PackageId, String)> = Vec::new();
-    for id in layout.values() {
-        if found.iter().any(|(seen, _)| seen == id) {
-            continue;
-        }
-        // Absent metadata is not a reason to fail an install that has already
-        // succeeded — it just means there is nothing to say about it.
-        let Some(packument) = registry.cached_packument(&id.name) else {
-            continue;
-        };
-        if let Some(message) = packument
-            .version(&id.version)
-            .and_then(|metadata| metadata.deprecated.clone())
-        {
-            found.push((id.clone(), message));
-        }
-    }
+    let ids: BTreeSet<&PackageId> = layout.values().collect();
+    let ids: Vec<&PackageId> = ids.into_iter().collect();
+    let Ok(found) = parallel::each(
+        &ids,
+        parallel::workers().min(ids.len()),
+        Vec::new,
+        |id, found: &mut Vec<(PackageId, String)>| {
+            // Absent metadata is not a reason to fail an install that has
+            // already succeeded — it just means there is nothing to say.
+            if let Some(message) = registry.deprecation(&id.name, &id.version) {
+                found.push(((*id).clone(), message));
+            }
+            Ok::<(), Infallible>(())
+        },
+    );
+    let mut found: Vec<(PackageId, String)> = found.into_iter().flatten().collect();
     found.sort();
     found
 }
@@ -613,22 +614,29 @@ fn deprecations(registry: &dyn Registry, layout: &Layout) -> Vec<(PackageId, Str
 /// runner will discover them, so neither the package index nor the lockfile
 /// has to carry it.
 fn scripts_not_run(project_root: &Path, layout: &Layout) -> Vec<(PackageId, UnrunScripts)> {
-    let mut seen: BTreeSet<&PackageId> = BTreeSet::new();
-    let mut found = Vec::new();
+    let mut placed: BTreeMap<&PackageId, &NormalizedPath> = BTreeMap::new();
     for (path, id) in layout {
-        if !seen.insert(id) {
-            continue;
-        }
-        let directory = project_root.join(path.as_str());
-        // The install has already succeeded; a manifest that cannot be read
-        // is not a reason to fail it, and has no scripts to report.
-        let Ok(manifest) = Manifest::read(&directory.join("package.json")) else {
-            continue;
-        };
-        if let Some(scripts) = UnrunScripts::find(&manifest, &directory, &DEPENDENCY_SCRIPTS) {
-            found.push((id.clone(), scripts));
-        }
+        placed.entry(id).or_insert(path);
     }
+    let placed: Vec<(&PackageId, &NormalizedPath)> = placed.into_iter().collect();
+    let Ok(found) = parallel::each(
+        &placed,
+        parallel::workers().min(placed.len()),
+        Vec::new,
+        |(id, path), found: &mut Vec<(PackageId, UnrunScripts)>| {
+            let directory = project_root.join(path.as_str());
+            // The install has already succeeded; a manifest that cannot be
+            // read is not a reason to fail it, and has no scripts to report.
+            if let Ok(manifest) = Manifest::read(&directory.join("package.json"))
+                && let Some(scripts) =
+                    UnrunScripts::find(&manifest, &directory, &DEPENDENCY_SCRIPTS)
+            {
+                found.push(((*id).clone(), scripts));
+            }
+            Ok::<(), Infallible>(())
+        },
+    );
+    let mut found: Vec<(PackageId, UnrunScripts)> = found.into_iter().flatten().collect();
     found.sort();
     found
 }

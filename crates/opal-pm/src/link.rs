@@ -22,8 +22,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use opal_core::atomic::write_atomic;
 use opal_core::cas::{Cas, CasError};
 use opal_core::fault::{self, FaultPoint};
 use opal_core::hash::ContentHash;
@@ -31,7 +31,7 @@ use opal_core::path::NormalizedPath;
 
 use crate::manifest::Manifest;
 use crate::name::is_package_name;
-use crate::package::{PackageError, PackageIndex};
+use crate::package::{PackageError, PackageFile, PackageIndex};
 use crate::parallel;
 use crate::platform::Platform;
 use crate::resolve::{PackageId, Resolution};
@@ -412,21 +412,7 @@ pub fn reconcile(
             continue;
         }
 
-        let reports = parallel::each(
-            &pending,
-            threads.min(pending.len()),
-            LinkReport::default,
-            |(path, id), report| -> Result<(), LinkError> {
-                let package = fetched
-                    .get(*id)
-                    .ok_or_else(|| LinkError::NotFetched { id: (*id).clone() })?;
-                materialize(project_root, path, package, cas, report)?;
-                report.added += 1;
-                report.added_paths.push((*path).clone());
-                Ok(())
-            },
-        )?;
-        for thread_report in reports {
+        for thread_report in materialize(project_root, &pending, fetched, cas, threads)? {
             report.absorb(thread_report);
         }
         cleared.extend(pending.into_iter().map(|(path, _)| path.clone()));
@@ -501,14 +487,98 @@ fn unlink_symlinked_ancestors(
     Ok(())
 }
 
-/// Writes one package's files, then its marker.
+/// One package on its way into `node_modules`.
+struct Placement<'a> {
+    path: &'a NormalizedPath,
+    directory: PathBuf,
+    package: &'a FetchedPackage,
+    files: Vec<(&'a NormalizedPath, &'a PackageFile)>,
+    /// How many of its [`Share`]s are not linked yet. Whoever brings this to
+    /// zero writes the marker.
+    unlinked: AtomicUsize,
+}
+
+/// Some of one package's files, for one thread to link.
+struct Share<'a> {
+    of: &'a Placement<'a>,
+    files: &'a [(&'a NormalizedPath, &'a PackageFile)],
+}
+
+/// The most files in a [`Share`]. Packages are wildly uneven: `next` is 9,700
+/// of a Next.js app's 21,500 files, and the thread that had all of it was
+/// still linking when the rest had nothing left to do.
+const SHARE_FILES: usize = 256;
+
+/// Writes each package's files, then its marker.
+///
+/// `packages` are all at one nesting depth, so none is inside another.
 fn materialize(
+    project_root: &Path,
+    packages: &[(&NormalizedPath, &PackageId)],
+    fetched: &Fetched,
+    cas: &Cas,
+    threads: usize,
+) -> Result<Vec<LinkReport>, LinkError> {
+    let placements: Vec<Placement<'_>> = parallel::each(
+        packages,
+        threads.min(packages.len()),
+        Vec::new,
+        |(path, id), placements| -> Result<(), LinkError> {
+            let package = fetched
+                .get(*id)
+                .ok_or_else(|| LinkError::NotFetched { id: (*id).clone() })?;
+            let directory = make_room(project_root, path, package)?;
+            let files: Vec<_> = package.index.files.iter().collect();
+            placements.push(Placement {
+                path,
+                directory,
+                package,
+                // A package with no files still has a marker to write.
+                unlinked: AtomicUsize::new(files.len().div_ceil(SHARE_FILES).max(1)),
+                files,
+            });
+            Ok(())
+        },
+    )?
+    .into_iter()
+    .flatten()
+    .collect();
+
+    let mut shares: Vec<Share<'_>> = placements
+        .iter()
+        .flat_map(|of| {
+            let empty = of.files.is_empty().then_some(&of.files[..]);
+            of.files
+                .chunks(SHARE_FILES)
+                .chain(empty)
+                .map(move |files| Share { of, files })
+        })
+        .collect();
+    // The largest first, so what is left at the end is small.
+    shares.sort_by_key(|share| std::cmp::Reverse(share.files.len()));
+
+    parallel::each(
+        &shares,
+        threads.min(shares.len()),
+        LinkReport::default,
+        |share, report| {
+            link_files(share, cas, report)?;
+            if share.of.unlinked.fetch_sub(1, Ordering::AcqRel) == 1 {
+                write_marker(share.of)?;
+                report.added += 1;
+                report.added_paths.push(share.of.path.clone());
+            }
+            Ok(())
+        },
+    )
+}
+
+/// An empty package directory, with every directory its files need.
+fn make_room(
     project_root: &Path,
     relative: &NormalizedPath,
     package: &FetchedPackage,
-    cas: &Cas,
-    report: &mut LinkReport,
-) -> Result<(), LinkError> {
+) -> Result<PathBuf, LinkError> {
     unlink_symlinked_ancestors(project_root, relative)?;
     let directory = project_root.join(relative.as_str());
     // Start from nothing: an interrupted previous attempt may have left a
@@ -516,22 +586,20 @@ fn materialize(
     if directory.exists() {
         std::fs::remove_dir_all(&directory).map_err(|source| LinkError::io(&directory, source))?;
     }
+    std::fs::create_dir_all(&directory).map_err(|source| LinkError::io(&directory, source))?;
+    // Nothing is here but what this loop puts here, so each directory is made
+    // once, and none is asked about. A package has a few directories and
+    // thousands of files, and an install is tens of thousands of syscalls.
+    let mut made: BTreeSet<&str> = BTreeSet::new();
+    for path in package.index.files.keys() {
+        make_directories_of(path.as_str(), &directory, &mut made)?;
+    }
+    Ok(directory)
+}
 
-    let mut linked_one = false;
-    // A package's files are sorted by path, so consecutive files usually share
-    // a directory — remembering the last one turns one `create_dir_all` per
-    // file into one per directory. That is a stat and a mkdir attempt saved
-    // per file, which is invisible on ext4 and very much not on a DrvFS mount
-    // under WSL2, where an install is tens of thousands of syscalls.
-    let mut made: Option<PathBuf> = None;
-    for (path, file) in &package.index.files {
-        let destination = directory.join(path.as_str());
-        if let Some(parent) = destination.parent()
-            && made.as_deref() != Some(parent)
-        {
-            std::fs::create_dir_all(parent).map_err(|source| LinkError::io(parent, source))?;
-            made = Some(parent.to_path_buf());
-        }
+fn link_files(share: &Share<'_>, cas: &Cas, report: &mut LinkReport) -> Result<(), LinkError> {
+    for (position, (path, file)) in share.files.iter().enumerate() {
+        let destination = share.of.directory.join(path.as_str());
         let source = cas.object_path(&file.hash);
 
         if file.executable {
@@ -558,19 +626,44 @@ fn materialize(
             }
         }
 
-        if !linked_one {
-            linked_one = true;
+        if position == 0 {
             fault::checkpoint(FAULT_MID_LINK);
         }
     }
+    Ok(())
+}
 
+/// Says the package at `placement` is complete.
+///
+/// Written in place and not synced. A marker a kill cut short has no whole
+/// hash and one a power cut emptied has nothing, and [`read_marker`] takes
+/// either for a package that was never finished, which is what it is.
+fn write_marker(placement: &Placement<'_>) -> Result<(), LinkError> {
+    let package = placement.package;
     let marker = format!(
         "{} {} {}\n",
         package.index.name, package.index.version, package.index_hash
     );
-    let marker_path = directory.join(MARKER_FILE);
-    write_atomic(&marker_path, marker.as_bytes(), None)
-        .map_err(|source| LinkError::io(marker_path, source))?;
+    let path = placement.directory.join(MARKER_FILE);
+    std::fs::write(&path, marker).map_err(|source| LinkError::io(path, source))
+}
+
+/// Makes the directories `file` is in, below `package`, that aren't in `made`.
+fn make_directories_of<'a>(
+    file: &'a str,
+    package: &Path,
+    made: &mut BTreeSet<&'a str>,
+) -> Result<(), LinkError> {
+    let Some((parent, _)) = file.rsplit_once('/') else {
+        return Ok(());
+    };
+    if made.contains(parent) {
+        return Ok(());
+    }
+    make_directories_of(parent, package, made)?;
+    let directory = package.join(parent);
+    std::fs::create_dir(&directory).map_err(|source| LinkError::io(directory, source))?;
+    made.insert(parent);
     Ok(())
 }
 
@@ -641,6 +734,35 @@ fn write_bin_directories(
         by_owner.entry(owner).or_default().push((path, id));
     }
 
+    // Which packages have commands at all, asked of every package at once:
+    // it is a small file each, and nearly every answer is no.
+    let ids: BTreeSet<&PackageId> = layout.values().collect();
+    let ids: Vec<&PackageId> = ids.into_iter().collect();
+    let bins: BTreeMap<&PackageId, BTreeMap<String, String>> = parallel::each(
+        &ids,
+        parallel::workers().min(ids.len()),
+        Vec::new,
+        |id, bins| -> Result<(), LinkError> {
+            let Some(manifest_file) = fetched
+                .get(*id)
+                .and_then(|package| package.index.file("package.json"))
+            else {
+                return Ok(());
+            };
+            let bytes = cas.read(&manifest_file.hash)?;
+            if let Ok(value) = serde_json::from_slice(&bytes) {
+                let bin = Manifest::from_value(&value).bin;
+                if !bin.is_empty() {
+                    bins.push((*id, bin));
+                }
+            }
+            Ok(())
+        },
+    )?
+    .into_iter()
+    .flatten()
+    .collect();
+
     for (owner, packages) in by_owner {
         let bin_directory = project_root.join(owner.as_str()).join(BIN_DIR);
         if bin_directory.exists() {
@@ -649,19 +771,7 @@ fn write_bin_directories(
         }
 
         for (path, id) in packages {
-            let Some(package) = fetched.get(id) else {
-                continue;
-            };
-            let Some(manifest_file) = package.index.file("package.json") else {
-                continue;
-            };
-            let bytes = cas.read(&manifest_file.hash)?;
-            let Ok(value) = serde_json::from_slice(&bytes) else {
-                continue;
-            };
-            let manifest = Manifest::from_value(&value);
-
-            for (command, target) in &manifest.bin {
+            for (command, target) in bins.get(id).into_iter().flatten() {
                 // A command name is a filename, never a path.
                 if command.is_empty()
                     || command.starts_with('.')

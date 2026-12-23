@@ -407,6 +407,6 @@ fn test_two_threads_that_both_fetch_a_package_share_one_packument() {
     );
     assert!(Arc::ptr_eq(
         &first,
-        &registry.cached_packument("demo").expect("memoized")
+        &registry.packument("demo").expect("memoized")
     ));
 }

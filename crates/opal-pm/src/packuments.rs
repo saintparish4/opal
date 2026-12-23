@@ -14,26 +14,51 @@
 //! and packuments live outside the CAS precisely so no content-addressed
 //! invariant is weakened by a document the registry is free to change under us.
 //!
-//! A record carries the hash of its own body, so one that was damaged, or that
+//! # The record
+//!
+//! ```text
+//! magic, format version
+//! hash of the index, hash of the document
+//! length of the index
+//! index     when it was fetched, etag, dist-tags, and one line per version:
+//!           where its entry is in the document, and its deprecation message
+//! document  the registry's JSON, byte for byte
+//! ```
+//!
+//! A Next.js tree's packuments are 190 MB of JSON, and finding the 130,000
+//! versions in it is a parse of all of it. The index is that parse, done once
+//! when the document arrives. It also answers the one question a warm install
+//! has, whether what it installed is deprecated, without the document being
+//! read at all.
+//!
+//! Each part carries its own hash, so a record that was damaged, or that
 //! a power cut left half written, reads as absent and is fetched again. That
 //! is what lets records be written without an fsync, of which a first install
 //! of a Next.js app would otherwise wait for 860.
 
+use std::collections::BTreeMap;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use opal_core::atomic::write_atomic_unsynced;
-use opal_core::hash::ContentHash;
+use opal_core::hash::{ContentHash, HASH_BYTES};
+
+use crate::registry::{Packument, Span};
+use crate::semver::Version;
 
 /// A registry that sends no `Cache-Control` gets npm's own answer for
 /// packuments, which is what the public registry sends today.
 pub const DEFAULT_MAX_AGE: Duration = Duration::from_secs(300);
 
-/// 2 added the body's hash. A record of another version reads as absent.
-const RECORD_VERSION: u32 = 2;
-const EMPTY: &str = "-";
+const MAGIC: &[u8; 8] = b"opalpkmt";
+/// 2 added the body's hash; 3 is the first that isn't text. A record of
+/// another version reads as absent.
+const RECORD_VERSION: u32 = 3;
+/// Magic, version, two hashes, and the index's length.
+const HEADER_BYTES: usize = MAGIC.len() + 4 + 2 * HASH_BYTES + 8;
 
-/// One cached packument response.
+/// One cached packument response, as the bytes the registry sent.
 #[derive(Clone, Debug)]
 pub struct Record {
     pub body: Vec<u8>,
@@ -42,68 +67,220 @@ pub struct Record {
     pub max_age: Duration,
 }
 
+/// One cached packument, ready to be asked about its versions.
+#[derive(Debug)]
+pub struct Stored {
+    pub packument: Packument,
+    pub etag: Option<String>,
+    pub fetched: SystemTime,
+    pub max_age: Duration,
+}
+
+impl Stored {
+    pub fn is_fresh(&self, now: SystemTime) -> bool {
+        is_fresh(self.fetched, self.max_age, now)
+    }
+}
+
 impl Record {
     pub fn is_fresh(&self, now: SystemTime) -> bool {
-        now.duration_since(self.fetched)
-            .is_ok_and(|age| age < self.max_age)
+        is_fresh(self.fetched, self.max_age, now)
     }
+}
 
-    fn render(&self) -> Vec<u8> {
-        let fetched = self
-            .fetched
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let mut out = format!(
-            "opal-packument {RECORD_VERSION}\netag {}\nfetched {fetched}\nmax-age {}\nbody {}\n\n",
-            self.etag.as_deref().unwrap_or(EMPTY),
-            self.max_age.as_secs(),
-            ContentHash::of(&self.body)
-        )
-        .into_bytes();
-        out.extend_from_slice(&self.body);
-        out
-    }
+fn is_fresh(fetched: SystemTime, max_age: Duration, now: SystemTime) -> bool {
+    now.duration_since(fetched).is_ok_and(|age| age < max_age)
+}
 
-    /// Malformed records read as absent rather than fatal: this is a cache, and
-    /// the answer to an unreadable one is to fetch again.
+/// What a record says besides the document.
+struct Index {
+    etag: Option<String>,
+    fetched: SystemTime,
+    max_age: Duration,
+    dist_tags: BTreeMap<String, Version>,
+    versions: BTreeMap<Version, Span>,
+}
+
+/// The parts of a header that say what follows it.
+struct Header {
+    index: ContentHash,
+    document: ContentHash,
+    index_bytes: usize,
+}
+
+impl Header {
     fn parse(bytes: &[u8]) -> Option<Self> {
-        let split = bytes.windows(2).position(|pair| pair == b"\n\n")?;
-        let (header, body) = bytes.split_at(split);
-        let header = std::str::from_utf8(header).ok()?;
-        let mut lines = header.lines();
-
-        let version = lines.next()?.strip_prefix("opal-packument ")?;
-        if version.trim() != RECORD_VERSION.to_string() {
-            return None;
-        }
-
-        let mut etag = None;
-        let mut fetched = None;
-        let mut max_age = None;
-        let mut hash = None;
-        for line in lines {
-            let (key, value) = line.split_once(' ')?;
-            match key {
-                "etag" => etag = (value != EMPTY).then(|| value.to_string()),
-                "fetched" => fetched = value.parse::<u64>().ok(),
-                "max-age" => max_age = value.parse::<u64>().ok(),
-                "body" => hash = ContentHash::parse_hex(value).ok(),
-                _ => {}
-            }
-        }
-
-        let body = body.get(2..)?;
-        if hash? != ContentHash::of(body) {
+        let mut fields = Fields(bytes);
+        if fields.take(MAGIC.len())? != MAGIC || fields.u32()? != RECORD_VERSION {
             return None;
         }
         Some(Self {
-            body: body.to_vec(),
-            etag,
-            fetched: UNIX_EPOCH + Duration::from_secs(fetched?),
-            max_age: Duration::from_secs(max_age?),
+            index: fields.hash()?,
+            document: fields.hash()?,
+            index_bytes: usize::try_from(fields.u64()?).ok()?,
         })
     }
+}
+
+/// Reads an index front to back. Everything is `None` past the end.
+struct Fields<'a>(&'a [u8]);
+
+impl<'a> Fields<'a> {
+    fn take(&mut self, length: usize) -> Option<&'a [u8]> {
+        let (taken, rest) = self.0.split_at_checked(length)?;
+        self.0 = rest;
+        Some(taken)
+    }
+
+    fn u32(&mut self) -> Option<u32> {
+        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+    }
+
+    fn u64(&mut self) -> Option<u64> {
+        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+
+    fn hash(&mut self) -> Option<ContentHash> {
+        Some(ContentHash::from_bytes(
+            self.take(HASH_BYTES)?.try_into().ok()?,
+        ))
+    }
+
+    fn bytes(&mut self) -> Option<&'a [u8]> {
+        let length = self.u32()? as usize;
+        self.take(length)
+    }
+
+    fn text(&mut self) -> Option<&'a str> {
+        std::str::from_utf8(self.bytes()?).ok()
+    }
+}
+
+fn put_text(out: &mut Vec<u8>, text: &str) {
+    // A length that doesn't fit is a string of 4 GB, in a document that may
+    // be no more than 256 MB.
+    out.extend_from_slice(&(text.len() as u32).to_le_bytes());
+    out.extend_from_slice(text.as_bytes());
+}
+
+fn render(stored: &Stored) -> Vec<u8> {
+    let packument = &stored.packument;
+    let fetched = stored
+        .fetched
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+
+    let mut index = Vec::new();
+    index.extend_from_slice(&fetched.to_le_bytes());
+    index.extend_from_slice(&stored.max_age.as_secs().to_le_bytes());
+    // No server sends an empty one, so empty is how "none" is written.
+    put_text(&mut index, stored.etag.as_deref().unwrap_or_default());
+    index.extend_from_slice(&(packument.dist_tags.len() as u32).to_le_bytes());
+    for (tag, version) in &packument.dist_tags {
+        put_text(&mut index, tag);
+        put_text(&mut index, &version.to_string());
+    }
+    let deprecations = packument.deprecations();
+    let spans = packument.spans();
+    index.extend_from_slice(&(spans.len() as u32).to_le_bytes());
+    for (version, span) in spans {
+        put_text(&mut index, &version.to_string());
+        index.extend_from_slice(&(span.start as u64).to_le_bytes());
+        index.extend_from_slice(&(span.length as u64).to_le_bytes());
+        put_text(
+            &mut index,
+            deprecations.get(version).map_or("", String::as_str),
+        );
+    }
+
+    let document = packument.body();
+    let mut out = Vec::with_capacity(HEADER_BYTES + index.len() + document.len());
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&RECORD_VERSION.to_le_bytes());
+    out.extend_from_slice(ContentHash::of(&index).as_bytes());
+    out.extend_from_slice(ContentHash::of(document).as_bytes());
+    out.extend_from_slice(&(index.len() as u64).to_le_bytes());
+    out.extend_from_slice(&index);
+    out.extend_from_slice(document);
+    out
+}
+
+/// Malformed records read as absent rather than fatal: this is a cache, and
+/// the answer to an unreadable one is to fetch again.
+fn parse(name: &str, mut bytes: Vec<u8>) -> Option<Stored> {
+    let header = Header::parse(&bytes)?;
+    let end = HEADER_BYTES.checked_add(header.index_bytes)?;
+    let index = bytes.get(HEADER_BYTES..end)?;
+    let document = &bytes[end..];
+    if ContentHash::of(index) != header.index || ContentHash::of(document) != header.document {
+        return None;
+    }
+    let index = parse_index(index, document.len())?;
+    bytes.drain(..end);
+    Some(Stored {
+        packument: Packument::indexed(name, bytes, index.versions, index.dist_tags),
+        etag: index.etag,
+        fetched: index.fetched,
+        max_age: index.max_age,
+    })
+}
+
+/// An index whose hash has been checked, over a document of `length` bytes.
+fn parse_index(bytes: &[u8], length: usize) -> Option<Index> {
+    let mut fields = Fields(bytes);
+    let fetched = UNIX_EPOCH.checked_add(Duration::from_secs(fields.u64()?))?;
+    let max_age = Duration::from_secs(fields.u64()?);
+    let etag = Some(fields.text()?)
+        .filter(|etag| !etag.is_empty())
+        .map(str::to_string);
+    let mut dist_tags = BTreeMap::new();
+    for _ in 0..fields.u32()? {
+        let tag = fields.text()?.to_string();
+        dist_tags.insert(tag, Version::parse(fields.text()?).ok()?);
+    }
+    let mut versions = Vec::new();
+    for _ in 0..fields.u32()? {
+        let version = Version::parse(fields.text()?).ok()?;
+        let span = Span {
+            start: usize::try_from(fields.u64()?).ok()?,
+            length: usize::try_from(fields.u64()?).ok()?,
+        };
+        if span.start.checked_add(span.length)? > length {
+            return None;
+        }
+        fields.bytes()?;
+        versions.push((version, span));
+    }
+    Some(Index {
+        etag,
+        fetched,
+        max_age,
+        dist_tags,
+        // Written in order, so this builds the map without searching it.
+        versions: versions.into_iter().collect(),
+    })
+}
+
+/// `version`'s deprecation message, out of an index whose hash was checked.
+fn find_deprecation(index: &[u8], version: &Version) -> Option<String> {
+    let mut fields = Fields(index);
+    fields.take(8 + 8)?;
+    fields.bytes()?;
+    for _ in 0..fields.u32()? {
+        fields.bytes()?;
+        fields.bytes()?;
+    }
+    let version = version.to_string();
+    for _ in 0..fields.u32()? {
+        let found = fields.bytes()? == version.as_bytes();
+        fields.take(8 + 8)?;
+        let message = fields.text()?;
+        if found {
+            return (!message.is_empty()).then(|| message.to_string());
+        }
+    }
+    None
 }
 
 /// Where cached packuments live, one file per (registry, package).
@@ -130,14 +307,54 @@ impl PackumentCache {
     }
 
     pub fn get(&self, base: &str, name: &str) -> Option<Record> {
-        Record::parse(&std::fs::read(self.record_path(base, name)).ok()?)
+        let stored = self.load(base, name)?;
+        Some(Record {
+            body: stored.packument.body().to_vec(),
+            etag: stored.etag,
+            fetched: stored.fetched,
+            max_age: stored.max_age,
+        })
+    }
+
+    pub fn load(&self, base: &str, name: &str) -> Option<Stored> {
+        parse(name, std::fs::read(self.record_path(base, name)).ok()?)
+    }
+
+    /// What the cached copy says against installing `version`, read from the
+    /// record's index alone.
+    pub fn deprecation(&self, base: &str, name: &str, version: &Version) -> Option<String> {
+        let mut file = std::fs::File::open(self.record_path(base, name)).ok()?;
+        let mut header = [0; HEADER_BYTES];
+        file.read_exact(&mut header).ok()?;
+        let header = Header::parse(&header)?;
+        // A damaged length must not decide how much memory to ask for.
+        if header.index_bytes as u64 > file.metadata().ok()?.len() {
+            return None;
+        }
+        let mut index = vec![0; header.index_bytes];
+        file.read_exact(&mut index).ok()?;
+        if ContentHash::of(&index) != header.index {
+            return None;
+        }
+        find_deprecation(&index, version)
     }
 
     /// A cache write that fails is not an install that fails — the body is
     /// already in hand, and the only cost of losing it is fetching it again.
-    pub fn put(&self, base: &str, name: &str, record: &Record) {
+    pub fn store(&self, base: &str, name: &str, stored: &Stored) {
         let path = self.record_path(base, name);
-        let _ = write_atomic_unsynced(&path, &record.render());
+        let _ = write_atomic_unsynced(&path, &render(stored));
+    }
+
+    /// [`Self::store`], for a document nothing has parsed yet.
+    pub fn put(&self, base: &str, name: &str, record: &Record) {
+        let stored = Stored {
+            packument: Packument::parse(name, &record.body),
+            etag: record.etag.clone(),
+            fetched: record.fetched,
+            max_age: record.max_age,
+        };
+        self.store(base, name, &stored);
     }
 
     /// Drops records older than `keep`, and anything unreadable.
@@ -163,7 +380,7 @@ impl PackumentCache {
             };
             for record in records.flatten() {
                 let path = record.path();
-                let expired = match std::fs::read(&path).ok().as_deref().and_then(Record::parse) {
+                let expired = match std::fs::read(&path).ok().and_then(|bytes| parse("", bytes)) {
                     Some(record) => now
                         .duration_since(record.fetched)
                         .is_ok_and(|age| age > keep),
@@ -246,6 +463,53 @@ mod tests {
         assert!(cache.get(base, name).is_some());
     }
 
+    /// What a warm install reads has to be what a resolve would have read.
+    #[test]
+    fn test_the_index_answers_as_the_document_does() {
+        let entry = |deprecated: serde_json::Value| {
+            serde_json::json!({
+                "dist": { "tarball": "https://registry.example/x.tgz", "integrity": "sha512-Zm9vYmFy" },
+                "dependencies": { "deprecated": "^1.0.0" },
+                "deprecated": deprecated,
+            })
+        };
+        let body = serde_json::json!({
+            "dist-tags": { "latest": "1.0.1", "next": "2.0.0-rc.1" },
+            "versions": {
+                "2.0.0-rc.1": entry("not \"ready\"\nyet".into()),
+                "1.0.0": entry("use 1.0.1".into()),
+                "1.0.1": entry("".into()),
+                "1.0.2": entry(true.into()),
+                "10.0.0": { "version": "10.0.0" },
+                "nonsense": entry("x".into()),
+            }
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PackumentCache::new(directory.path());
+        let (base, name) = ("https://registry.example", "x");
+        cache.put(base, name, &record(&body.to_string()));
+
+        let fresh = Packument::parse(name, body.to_string().as_bytes());
+        let read = cache.load(base, name).unwrap().packument;
+        assert_eq!(read.dist_tags, fresh.dist_tags);
+        assert!(read.versions().eq(fresh.versions()));
+        assert_eq!(read.published(), 5);
+        for version in fresh.versions() {
+            let (read, fresh) = (read.version(version), fresh.version(version));
+            assert_eq!(format!("{read:?}"), format!("{fresh:?}"));
+            let message = fresh.and_then(|fresh| fresh.deprecated);
+            assert_eq!(cache.deprecation(base, name, version), message);
+        }
+        assert_eq!(
+            cache
+                .deprecation(base, name, &Version::new(1, 0, 0))
+                .as_deref(),
+            Some("use 1.0.1")
+        );
+        assert_eq!(cache.deprecation(base, name, &Version::new(9, 9, 9)), None);
+        assert_eq!(cache.deprecation(base, "y", &Version::new(1, 0, 0)), None);
+    }
+
     #[test]
     fn test_another_registry_never_answers_for_this_one() {
         let directory = tempfile::tempdir().unwrap();
@@ -319,8 +583,9 @@ mod tests {
 
         for damaged in [
             &b"not a record at all"[..],
-            b"opal-packument 99\netag -\nfetched 1\nmax-age 1\n\n{}",
-            b"opal-packument 1\netag -\n\n{}",
+            b"opal-packument 2\netag -\nfetched 1\nmax-age 1\nbody 00\n\n{}",
+            b"opalpkmt\x63\0\0\0",
+            b"opalpkmt\x03\0\0\0",
         ] {
             std::fs::write(&path, damaged).unwrap();
             assert!(cache.get("https://registry.example", "x").is_none());
