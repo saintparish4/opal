@@ -27,7 +27,7 @@ use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
 use crate::integrity::Integrity;
 use crate::manifest::Manifest;
-use crate::packuments::{self, PackumentCache, Stored};
+use crate::packuments::{self, PackumentCache, Record, Stored};
 use crate::parallel;
 use crate::semver::Version;
 
@@ -578,6 +578,20 @@ pub trait Registry: Sync {
         self.tarball(url)
     }
 
+    /// The C libraries `name@version` is built for, empty when it doesn't say.
+    ///
+    /// Asked for on its own because [`ABBREVIATED_PACKUMENT`] leaves the field
+    /// out: the public registry has it in the full packument, which is many
+    /// times the size, and in the document of the one version, which is about
+    /// a kilobyte. Asked only of packages that could have one
+    /// ([`crate::platform::may_need_libc`]), and once: it goes in `opal.lock`.
+    ///
+    /// An error is that the registry couldn't be asked. One that has no such
+    /// document has nothing to say about `libc`.
+    fn libc(&self, _name: &str, _version: &Version) -> Result<Vec<String>, RegistryError> {
+        Ok(Vec::new())
+    }
+
     /// What the registry says against installing `name@version`, if metadata
     /// already here says anything, and never a request.
     ///
@@ -601,6 +615,9 @@ pub struct NpmRegistry {
     /// Dedupes repeat lookups inside one resolve — the resolver asks for the
     /// same name several times — and saves re-parsing what it already parsed.
     memory: Mutex<HashMap<String, Remembered>>,
+    /// What each `name@version` was built for. Whoever asks first holds the
+    /// lock on that one until it is answered, so the rest wait and don't ask.
+    libc: Mutex<HashMap<String, Arc<Mutex<LibcAnswer>>>>,
     /// Carries metadata between runs. Absent means every run starts cold, which
     /// is what a bare `NpmRegistry::new` is for in tests.
     disk: Option<PackumentCache>,
@@ -625,6 +642,9 @@ impl Default for BodyLimits {
         }
     }
 }
+
+/// The C libraries one version is built for, once someone has asked.
+type LibcAnswer = Option<Vec<String>>;
 
 /// One name's packument for the rest of this run.
 #[derive(Clone)]
@@ -651,6 +671,7 @@ impl NpmRegistry {
             base: base.into().trim_end_matches('/').to_string(),
             transport,
             memory: Mutex::new(HashMap::new()),
+            libc: Mutex::default(),
             disk: None,
             freshness: Freshness::default(),
             limits: BodyLimits::default(),
@@ -699,6 +720,68 @@ impl NpmRegistry {
             // The registry wants the scope separator escaped.
             format!("{}/{}", self.base, name.replace('/', "%2f"))
         }
+    }
+
+    /// Where the registry keeps the document of one version.
+    fn version_url(&self, name: &str, version: &Version) -> String {
+        if self.base.starts_with("file://") {
+            format!("{}/{name}/{version}.json", self.base)
+        } else {
+            format!("{}/{version}", self.packument_url(name))
+        }
+    }
+
+    /// [`Registry::libc`], from the cache or the registry.
+    ///
+    /// Cached beside the packuments, as a record of a package by the name of
+    /// `name@version`, which no package can have. Its age doesn't matter: a
+    /// published version's document never changes.
+    fn obtain_libc(
+        &self,
+        key: &str,
+        name: &str,
+        version: &Version,
+    ) -> Result<Vec<String>, RegistryError> {
+        let libc_of = |document: &[u8]| {
+            serde_json::from_slice(document)
+                .map(|document| Manifest::from_value(&document).libc)
+                .unwrap_or_default()
+        };
+        if let Some(record) = self
+            .disk
+            .as_ref()
+            .and_then(|disk| disk.get(&self.base, key))
+        {
+            return Ok(libc_of(&record.body));
+        }
+        if self.freshness == Freshness::Offline {
+            return Err(RegistryError::NotCached(key.to_string()));
+        }
+        let fetched = self.transport.get(&Request {
+            url: &self.version_url(name, version),
+            accept: Some("application/json"),
+            etag: None,
+            observer: None,
+            limit: self.limits.packument,
+        });
+        let libc = match fetched {
+            Ok(Fetched::Fresh(response)) => libc_of(&response.body),
+            Ok(Fetched::NotModified) => Vec::new(),
+            Err(RegistryError::Status {
+                status: 400..=499, ..
+            }) => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        if let Some(disk) = &self.disk {
+            let record = Record {
+                body: serde_json::json!({ "libc": libc }).to_string().into_bytes(),
+                etag: None,
+                fetched: SystemTime::now(),
+                max_age: packuments::DEFAULT_MAX_AGE,
+            };
+            disk.put(&self.base, key, &record);
+        }
+        Ok(libc)
     }
 
     fn memory(&self) -> MutexGuard<'_, HashMap<String, Remembered>> {
@@ -840,6 +923,24 @@ impl Registry for NpmRegistry {
         };
         let (packument, stale) = self.obtain(name, freshness)?;
         Ok(self.remember(name, packument, self.unchecked(stale)))
+    }
+
+    fn libc(&self, name: &str, version: &Version) -> Result<Vec<String>, RegistryError> {
+        let key = format!("{name}@{version}");
+        let entry = Arc::clone(
+            self.libc
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(key.clone())
+                .or_default(),
+        );
+        let mut known = entry.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(libc) = &*known {
+            return Ok(libc.clone());
+        }
+        let libc = self.obtain_libc(&key, name, version)?;
+        *known = Some(libc.clone());
+        Ok(libc)
     }
 
     fn deprecation(&self, name: &str, version: &Version) -> Option<String> {
@@ -1306,6 +1407,15 @@ mod tests {
         assert_eq!(
             file.packument_url("@scope/pkg"),
             "file:///tmp/fixture/@scope/pkg.json"
+        );
+        let version = Version::new(1, 2, 3);
+        assert_eq!(
+            http.version_url("@scope/pkg", &version),
+            "https://registry.npmjs.org/@scope%2fpkg/1.2.3"
+        );
+        assert_eq!(
+            file.version_url("@scope/pkg", &version),
+            "file:///tmp/fixture/@scope/pkg/1.2.3.json"
         );
     }
 

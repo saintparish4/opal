@@ -27,6 +27,7 @@ pub struct Package {
     pub scripts: BTreeMap<String, String>,
     pub os: Vec<String>,
     pub cpu: Vec<String>,
+    pub libc: Vec<String>,
     /// Registry state rather than package contents: it goes in the
     /// packument's version entry, never the tarball's `package.json`.
     pub deprecated: Option<String>,
@@ -51,6 +52,7 @@ impl Package {
             scripts: BTreeMap::new(),
             os: Vec::new(),
             cpu: Vec::new(),
+            libc: Vec::new(),
             deprecated: None,
             files: Vec::new(),
             tarball_file: None,
@@ -95,6 +97,13 @@ impl Package {
     pub fn platform(mut self, os: &[&str], cpu: &[&str]) -> Self {
         self.os = os.iter().map(|item| (*item).to_string()).collect();
         self.cpu = cpu.iter().map(|item| (*item).to_string()).collect();
+        self
+    }
+
+    /// Publishes with npm's `libc` constraint. As on the public registry, the
+    /// packument leaves it out, and the version's own document has it.
+    pub fn libc(mut self, libc: &[&str]) -> Self {
+        self.libc = libc.iter().map(|item| (*item).to_string()).collect();
         self
     }
 
@@ -251,6 +260,17 @@ impl FixtureRegistry {
         std::fs::create_dir_all(&directory).expect("create tarball directory");
         let path = directory.join(file_name);
         std::fs::write(&path, &tarball).expect("write tarball");
+        if !package.libc.is_empty() {
+            let mut document = package.manifest_json();
+            document["libc"] = serde_json::json!(package.libc);
+            std::fs::write(
+                self.directory
+                    .join(&package.name)
+                    .join(format!("{}.json", package.version)),
+                document.to_string(),
+            )
+            .expect("write version document");
+        }
 
         // The packument needs only the manifest from here on. Keeping the
         // files would hold every published byte in memory, which a benchmark

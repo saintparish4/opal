@@ -21,7 +21,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::Scope;
 
-use super::{Kept, Need, PackageId, Request, pick, range_of};
+use super::{Kept, Need, PackageId, Request, known_libc, pick, range_of};
 use crate::manifest::Spec;
 use crate::parallel::Line;
 use crate::registry::{Packument, Registry, RegistryError};
@@ -43,7 +43,7 @@ pub(super) struct Ahead<'a> {
 
 #[derive(Default)]
 struct Walk {
-    queue: VecDeque<(String, Need)>,
+    queue: VecDeque<Errand>,
     packages: HashMap<String, Lookup>,
     /// The versions picked so far, as the resolver's `selected` will hold them.
     chosen: HashMap<String, BTreeSet<Version>>,
@@ -54,6 +54,14 @@ struct Walk {
     threads: usize,
     idle: usize,
     over: bool,
+}
+
+/// Something to ask the registry for.
+enum Errand {
+    Packument(String, Need),
+    /// What a version was built for, which its packument doesn't say. The
+    /// registry keeps the answer for whoever wants it.
+    Libc(PackageId),
 }
 
 struct Lookup {
@@ -176,7 +184,7 @@ impl<'a> Ahead<'a> {
             if walk.over {
                 return;
             }
-            let Some((package, need)) = walk.queue.pop_front() else {
+            let Some(errand) = walk.queue.pop_front() else {
                 walk.idle += 1;
                 walk = self
                     .queued
@@ -195,10 +203,19 @@ impl<'a> Ahead<'a> {
             if another {
                 scope.spawn(move || self.work(scope));
             }
-            let fetched = {
-                let _place = self.line.enter_first();
-                need.of(self.registry, &package)
+            let place = self.line.enter_first();
+            let (package, need) = match errand {
+                Errand::Packument(package, need) => (package, need),
+                Errand::Libc(id) => {
+                    // Asked again by the resolver if this fails.
+                    let _ = self.registry.libc(&id.name, &id.version);
+                    drop(place);
+                    walk = self.walk();
+                    continue;
+                }
             };
+            let fetched = need.of(self.registry, &package);
+            drop(place);
             walk = self.walk();
             self.arrive(&mut walk, package, need, fetched);
             self.arrived.notify_all();
@@ -219,7 +236,7 @@ impl<'a> Ahead<'a> {
             // Something has asked for a more current copy meanwhile.
             Ok(_) if lookup.need > need => {
                 let need = lookup.need;
-                walk.queue.push_back((package, need));
+                walk.queue.push_back(Errand::Packument(package, need));
                 self.queued.notify_one();
             }
             Ok(packument) => {
@@ -245,6 +262,13 @@ impl<'a> Ahead<'a> {
                 && walk.expanded.insert(id.clone())
                 && let Some(metadata) = packument.version(&id.version)
             {
+                let locked = self.kept.package(&id);
+                if known_libc(&metadata.manifest).is_none()
+                    && locked.is_none_or(|locked| locked.libc.is_none())
+                {
+                    walk.queue.push_back(Errand::Libc(id.clone()));
+                    self.queued.notify_one();
+                }
                 // A name that isn't one is the resolver's to refuse.
                 requests.extend(
                     metadata
@@ -290,7 +314,8 @@ impl<'a> Ahead<'a> {
         let Some(lookup) = walk.packages.get_mut(&request.package) else {
             let package = request.package.clone();
             walk.awaited += 1;
-            walk.queue.push_back((package.clone(), need));
+            walk.queue
+                .push_back(Errand::Packument(package.clone(), need));
             walk.packages.insert(
                 package,
                 Lookup {
@@ -313,7 +338,8 @@ impl<'a> Ahead<'a> {
                 lookup.need = need;
                 lookup.arrival = Arrival::Awaited;
                 walk.awaited += 1;
-                walk.queue.push_back((request.package.clone(), need));
+                walk.queue
+                    .push_back(Errand::Packument(request.package.clone(), need));
                 lookup.asking.push(request);
                 self.queued.notify_one();
                 return None;

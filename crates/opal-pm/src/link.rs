@@ -209,9 +209,14 @@ pub fn plan(resolution: &Resolution, options: &PlanOptions) -> Plan {
         // A package that cannot run here is not placed, and neither is
         // anything it alone depends on — that subtree is unreachable now.
         if let Some(package) = package
-            && !options.platform.supports(&package.os, &package.cpu)
+            && !options
+                .platform
+                .supports(&package.os, &package.cpu, package.libc.as_deref())
         {
-            let reason = options.platform.rejection(&package.os, &package.cpu);
+            let reason =
+                options
+                    .platform
+                    .rejection(&package.os, &package.cpu, package.libc.as_deref());
             // Optional means "absent is expected"; required means the tree
             // cannot work without it, and saying so beats linking a tree that
             // fails at run time.
@@ -974,6 +979,7 @@ mod tests {
                 .collect(),
             os: Vec::new(),
             cpu: Vec::new(),
+            libc: Some(Vec::new()),
         }
     }
 

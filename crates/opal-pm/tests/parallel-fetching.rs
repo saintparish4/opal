@@ -15,6 +15,8 @@ use opal_pm::install::{self, InstallOptions};
 use opal_pm::lockfile;
 use opal_pm::manifest::Manifest;
 use opal_pm::package::PackageStore;
+use opal_pm::packuments::PackumentCache;
+use opal_pm::platform::Platform;
 use opal_pm::progress::Silent;
 use opal_pm::projects::ProjectIndex;
 use opal_pm::registry::{
@@ -475,4 +477,72 @@ fn test_a_large_download_that_starts_over_is_stored_as_published() {
             assert!(store.cas().object_hashes().unwrap().is_empty());
         }
     }
+}
+
+/// What a package is built for takes a request the packument doesn't, so it
+/// is made only for packages that can have an answer, and only once.
+#[test]
+fn test_libc_is_asked_about_once_and_only_for_linux_packages() {
+    let mut sandbox = Sandbox::new();
+    let build = |name: &str, os: &str| Package::new(name, "1.0.0").platform(&[os], &["x64"]);
+    sandbox
+        .registry
+        .publish(build("gnu", "linux").libc(&["glibc"]))
+        .publish(build("musl", "linux").libc(&["musl"]))
+        .publish(build("undeclared", "linux"))
+        .publish(build("darwin", "darwin"))
+        .publish(
+            Package::new("native", "1.0.0")
+                .optional_dependency("gnu", "1.0.0")
+                .optional_dependency("musl", "1.0.0")
+                .optional_dependency("undeclared", "1.0.0")
+                .optional_dependency("darwin", "1.0.0"),
+        );
+    write_project(
+        &sandbox.project,
+        serde_json::json!({ "dependencies": { "native": "^1.0.0" } }),
+    );
+    let store = PackageStore::open(sandbox.cache.open_cas().expect("cas"), sandbox.cache.path())
+        .expect("package store");
+    let projects = ProjectIndex::new(sandbox.cache.path().join("projects")).expect("project index");
+    let packuments = PackumentCache::new(sandbox.cache.path().join("packuments"));
+    let install = || {
+        let (registry, traffic) = sandbox.client(Kind::Packument, Duration::ZERO);
+        install::install(
+            &sandbox.project,
+            &registry.with_packument_cache(packuments.clone()),
+            &store,
+            &projects,
+            &InstallOptions {
+                platform: Platform::new("linux", "x64").with_libc("glibc"),
+                ..InstallOptions::default()
+            },
+            &Silent,
+        )
+        .expect("install");
+        let base = format!("{}/", sandbox.registry.url());
+        traffic
+            .urls()
+            .into_iter()
+            .map(|url| url.trim_start_matches(&base).to_string())
+            .collect::<Vec<String>>()
+    };
+
+    let asked = install();
+    let about: Vec<&String> = asked
+        .iter()
+        .filter(|url| url.ends_with("/1.0.0.json"))
+        .collect();
+    assert_eq!(
+        about,
+        ["gnu/1.0.0.json", "musl/1.0.0.json", "undeclared/1.0.0.json"]
+    );
+    assert!(
+        !asked.iter().any(|url| url.ends_with("musl-1.0.0.tgz")),
+        "{asked:?}"
+    );
+
+    // With the lockfile gone, everything it said is found in the cache.
+    std::fs::remove_file(lockfile::path_in(&sandbox.project)).expect("remove the lockfile");
+    assert_eq!(install(), Vec::<String>::new());
 }

@@ -161,6 +161,9 @@ pub struct Manifest {
     /// would invert what it constrains. Empty means "runs anywhere".
     pub os: Vec<String>,
     pub cpu: Vec<String>,
+    /// Empty in what the registry sends an install: see
+    /// [`crate::registry::Registry::libc`].
+    pub libc: Vec<String>,
     /// The lifecycle scripts an install can run, from [`PROJECT_SCRIPTS`],
     /// with their commands. Every other script is `npm run` territory, which
     /// an install never touches.
@@ -236,6 +239,7 @@ impl Manifest {
             bin: read_bin(value),
             os: read_string_list(value, "os"),
             cpu: read_string_list(value, "cpu"),
+            libc: read_string_list(value, "libc"),
             lifecycle_scripts: read_lifecycle_scripts(value),
             gypfile_opt_out: value.get("gypfile") == Some(&Value::Bool(false)),
             ..Self::default()

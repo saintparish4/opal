@@ -20,7 +20,7 @@ use opal_pm::package::PackageStore;
 use opal_pm::platform::Platform;
 use opal_pm::progress::{Silent, Stage};
 use opal_pm::projects::ProjectIndex;
-use opal_pm::registry::{BodyLimits, NpmRegistry, RegistryError};
+use opal_pm::registry::{BodyLimits, Freshness, NpmRegistry, RegistryError};
 
 struct Sandbox {
     _directory: tempfile::TempDir,
@@ -82,6 +82,21 @@ impl Sandbox {
         install::install(
             project,
             &registry,
+            &self.store,
+            &self.projects,
+            options,
+            &Silent,
+        )
+    }
+
+    fn install_from(
+        &self,
+        registry: &NpmRegistry,
+        options: &InstallOptions,
+    ) -> Result<InstallReport, InstallError> {
+        install::install(
+            &self.project,
+            registry,
             &self.store,
             &self.projects,
             options,
@@ -1852,7 +1867,7 @@ fn rewrite_pkg_line(sandbox: &Sandbox, name: &str, version: &str, integrity: &st
         .lines()
         .map(|line| {
             if line.starts_with(&prefix) {
-                format!("{prefix}{integrity} - - {url}\n")
+                format!("{prefix}{integrity} - - - {url}\n")
             } else {
                 format!("{line}\n")
             }
@@ -2234,4 +2249,207 @@ fn test_a_store_file_that_went_missing_is_downloaded_again() {
         std::fs::read_to_string(sandbox.path("node_modules/a/lib.js")).expect("lib.js"),
         "module.exports = 'lib';\n"
     );
+}
+
+/// A native package as they are published: a build for each C library, both
+/// optional, and one for another system. Only the version's own document says
+/// which is which.
+fn publish_native(registry: &mut FixtureRegistry) {
+    let build = |name: &str, os: &str| Package::new(name, "1.0.0").platform(&[os], &["x64"]);
+    registry
+        .publish(build("native-gnu", "linux").libc(&["glibc"]))
+        .publish(build("native-musl", "linux").libc(&["musl"]))
+        .publish(build("native-darwin", "darwin"))
+        .publish(
+            Package::new("native", "1.0.0")
+                .optional_dependency("native-gnu", "1.0.0")
+                .optional_dependency("native-musl", "1.0.0")
+                .optional_dependency("native-darwin", "1.0.0")
+                .dependency("plain", "^1.0.0"),
+        );
+    registry.publish(Package::new("plain", "1.0.0"));
+}
+
+fn on(platform: Platform) -> InstallOptions {
+    InstallOptions {
+        platform,
+        ..InstallOptions::default()
+    }
+}
+
+fn on_linux(libc: &str) -> InstallOptions {
+    on(Platform::new("linux", "x64").with_libc(libc))
+}
+
+/// `lockfile` as 0.5.0 wrote it: version 3, whose `pkg` lines have no `libc`.
+fn as_written_by_0_5_0(lockfile: &str) -> String {
+    let mut out = String::new();
+    for line in lockfile.lines() {
+        let mut fields: Vec<&str> = line.split(' ').collect();
+        match fields[0] {
+            "opal-lock" => fields[1] = "3",
+            "pkg" => {
+                fields.remove(6);
+            }
+            _ => {}
+        }
+        out.push_str(&fields.join(" "));
+        out.push('\n');
+    }
+    out
+}
+
+fn builds_installed(sandbox: &Sandbox) -> Vec<&'static str> {
+    ["native-gnu", "native-musl", "native-darwin"]
+        .into_iter()
+        .filter(|name| sandbox.installed(&format!("node_modules/{name}")))
+        .collect()
+}
+
+#[test]
+fn test_only_the_build_for_this_hosts_c_library_is_installed() {
+    let mut sandbox = Sandbox::new();
+    publish_native(&mut sandbox.registry);
+    sandbox.project(serde_json::json!({ "dependencies": { "native": "^1.0.0" } }));
+
+    let report = sandbox.install_with(&on_linux("glibc")).expect("install");
+    assert_eq!(builds_installed(&sandbox), ["native-gnu"]);
+    assert_eq!(report.fetched, 3, "the other build isn't downloaded either");
+    let skipped: Vec<(String, &str)> = report
+        .platform_skipped
+        .iter()
+        .map(|(id, reason)| (id.to_string(), reason.as_str()))
+        .collect();
+    assert_eq!(
+        skipped,
+        [
+            (
+                "native-darwin@1.0.0".to_string(),
+                "requires os darwin (host is linux)"
+            ),
+            (
+                "native-musl@1.0.0".to_string(),
+                "requires libc musl (host is glibc)"
+            ),
+        ]
+    );
+
+    // The lockfile has both, each with what it is for, so it is the same one
+    // whichever kind of host wrote it, and installs the other's build there.
+    let lockfile = sandbox.lockfile();
+    assert!(lockfile.starts_with("opal-lock 4\n"), "{lockfile}");
+    for (name, constraints) in [
+        ("native-gnu", " linux x64 glibc "),
+        ("native-musl", " linux x64 musl "),
+        ("native-darwin", " darwin x64 - "),
+        ("native", " - - - "),
+    ] {
+        let line = lockfile
+            .lines()
+            .find(|line| line.starts_with(&format!("pkg {name} ")))
+            .expect("a pkg line");
+        assert!(line.contains(constraints), "{line}");
+    }
+
+    let report = sandbox.install_with(&on_linux("musl")).expect("install");
+    assert!(!report.resolved);
+    assert_eq!(builds_installed(&sandbox), ["native-musl"]);
+    assert_eq!(sandbox.lockfile(), lockfile);
+
+    // Nothing to go by, so neither build is ruled out.
+    sandbox
+        .install_with(&on(Platform::new("linux", "x64")))
+        .expect("install");
+    assert_eq!(builds_installed(&sandbox), ["native-gnu", "native-musl"]);
+}
+
+#[test]
+fn test_a_required_package_for_another_c_library_fails_the_install() {
+    let mut sandbox = Sandbox::new();
+    publish_native(&mut sandbox.registry);
+    sandbox.project(serde_json::json!({ "dependencies": { "native-musl": "^1.0.0" } }));
+
+    let error = sandbox
+        .install_with(&on_linux("glibc"))
+        .expect_err("a tree that cannot run");
+    assert!(
+        error
+            .to_string()
+            .contains("native-musl@1.0.0 requires libc musl (host is glibc)"),
+        "{error}"
+    );
+    sandbox.install_with(&on_linux("musl")).expect("install");
+}
+
+/// No lockfile 0.5.0 wrote is refused. Under `--frozen-lockfile` it installs
+/// what 0.5.0 did and stays as it is; any other install writes what it lacks,
+/// and that is all it changes.
+#[test]
+fn test_a_lockfile_without_libc_installs_as_before_and_is_completed_by_the_next_install() {
+    let mut sandbox = Sandbox::new();
+    publish_native(&mut sandbox.registry);
+    sandbox.project(serde_json::json!({ "dependencies": { "native": "^1.0.0" } }));
+    sandbox.install_with(&on_linux("glibc")).expect("install");
+    let current = sandbox.lockfile();
+    let old = as_written_by_0_5_0(&current);
+    std::fs::write(sandbox.path("opal.lock"), &old).expect("write the old lockfile");
+
+    let frozen = InstallOptions {
+        frozen_lockfile: true,
+        ..on_linux("glibc")
+    };
+    let report = sandbox.install_with(&frozen).expect("a frozen install");
+    assert!(!report.lockfile_completed);
+    assert_eq!(sandbox.lockfile(), old, "frozen means not written");
+    assert_eq!(builds_installed(&sandbox), ["native-gnu", "native-musl"]);
+
+    let report = sandbox.install_with(&on_linux("glibc")).expect("install");
+    assert!(report.lockfile_completed && !report.resolved && !report.lockfile_upgraded);
+    assert_eq!(sandbox.lockfile(), current);
+    assert_eq!(builds_installed(&sandbox), ["native-gnu"]);
+
+    let report = sandbox.install_with(&on_linux("glibc")).expect("install");
+    assert!(!report.lockfile_completed, "once is enough");
+    let report = sandbox.install_with(&frozen).expect("a frozen install");
+    assert_eq!(report.link.unchanged, 3);
+}
+
+/// A lockfile that lists nothing for Linux lacks nothing but the new number.
+#[test]
+fn test_a_lockfile_without_native_packages_is_completed_without_a_request() {
+    let mut sandbox = Sandbox::new();
+    sandbox.registry.publish(Package::new("plain", "1.0.0"));
+    sandbox.project(serde_json::json!({ "dependencies": { "plain": "^1.0.0" } }));
+    sandbox.install().expect("install");
+    let current = sandbox.lockfile();
+    std::fs::write(sandbox.path("opal.lock"), as_written_by_0_5_0(&current))
+        .expect("write the old lockfile");
+
+    let offline = NpmRegistry::new(sandbox.registry.url()).with_freshness(Freshness::Offline);
+    let report = sandbox
+        .install_from(&offline, &on_linux("glibc"))
+        .expect("install");
+    assert!(report.lockfile_completed);
+    assert_eq!(sandbox.lockfile(), current);
+}
+
+#[test]
+fn test_what_cannot_be_asked_leaves_the_lockfile_not_saying() {
+    let mut sandbox = Sandbox::new();
+    publish_native(&mut sandbox.registry);
+    sandbox.project(serde_json::json!({ "dependencies": { "native": "^1.0.0" } }));
+    // A host that installs both builds, so that both are in the store.
+    sandbox
+        .install_with(&on(Platform::new("linux", "x64")))
+        .expect("install");
+    let old = as_written_by_0_5_0(&sandbox.lockfile());
+    std::fs::write(sandbox.path("opal.lock"), &old).expect("write the old lockfile");
+
+    let offline = NpmRegistry::new(sandbox.registry.url()).with_freshness(Freshness::Offline);
+    let report = sandbox
+        .install_from(&offline, &on_linux("glibc"))
+        .expect("an install that needs nothing from the network");
+    assert!(!report.lockfile_completed);
+    assert_eq!(sandbox.lockfile(), old);
+    assert_eq!(builds_installed(&sandbox), ["native-gnu", "native-musl"]);
 }

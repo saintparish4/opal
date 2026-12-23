@@ -578,6 +578,11 @@ fn install_command(
     if report.lockfile_upgraded {
         println!("opal.lock was written by an older build and has been re-resolved");
     }
+    if report.lockfile_completed {
+        println!(
+            "opal.lock now says which C library each package is built for; nothing else in it changed"
+        );
+    }
     // Each of these names a dependency the project asked for and did not get,
     // so every one stays on its own line.
     for (name, reason) in &report.skipped {

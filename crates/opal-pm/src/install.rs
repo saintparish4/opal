@@ -236,6 +236,9 @@ pub struct InstallReport {
     pub platform_skipped: Vec<(PackageId, String)>,
     /// An older lockfile was replaced by re-resolving.
     pub lockfile_upgraded: bool,
+    /// A lockfile that didn't say what each package's `libc` is has been
+    /// rewritten to say it, with nothing else about it changed.
+    pub lockfile_completed: bool,
     pub timings: Timings,
     /// Packages in this tree the registry marks deprecated, with the message
     /// its publisher left. Only populated on a run that resolved: the message
@@ -406,11 +409,13 @@ fn run(
         Some(edited) => Manifest::parse(&manifest_path, &edited.text)?,
         None => manifest,
     };
-    // A lockfile this build is too new to read is replaced by re-resolving,
+    // A lockfile without something the format has since gained is read, and
+    // what it lacks is found out below. One older than that, which this build
+    // is too new to read, is replaced by re-resolving,
     // which is only ever silent outside CI: under --frozen-lockfile the error
     // propagates, because a build that promised not to rewrite the lockfile
     // must not rewrite it to upgrade it either.
-    let existing = match lockfile::read(&lockfile_path) {
+    let existing = match lockfile::read_locked(&lockfile_path) {
         Ok(existing) => existing,
         Err(error) if error.is_outdated_version() && !options.frozen_lockfile => {
             report.lockfile_upgraded = true;
@@ -422,16 +427,32 @@ fn run(
     // the downloads, which start as the resolve selects packages rather than
     // when it is done. All of it is over when the scope is left.
     let line = Line::new(parallel::REQUESTS);
-    let fetcher = Fetcher::new(registry, store, &line, progress);
+    let fetcher = Fetcher::new(registry, store, &options.platform, &line, progress);
     let (resolution, plan, outcome) = std::thread::scope(|scope| -> Result<_, InstallError> {
         let _fetching = fetcher.fetching();
         let resolution = match existing {
             // A change always resolves, even one that leaves the requirements as
             // they were: `opal add` of a package the lockfile already holds is a
             // request for the version the registry has now.
-            Some(resolution)
-                if edited.is_none() && resolve::requirements_match(&resolution, &manifest) =>
+            Some(locked)
+                if edited.is_none()
+                    && resolve::requirements_match(&locked.resolution, &manifest) =>
             {
+                let mut resolution = locked.resolution;
+                // An earlier format is a lockfile that doesn't say what each
+                // package's `libc` is. This install says it, unless it may
+                // not write, or can't ask: then it installs what that
+                // version of opal did, and leaves the file as it is.
+                if locked.earlier && !options.frozen_lockfile {
+                    let mut complete = resolution.clone();
+                    if resolve::complete_libc(registry, &mut complete, &line, parallel::REQUESTS)
+                        .is_ok()
+                    {
+                        lockfile::write(&lockfile_path, &complete)?;
+                        report.lockfile_completed = true;
+                        resolution = complete;
+                    }
+                }
                 resolution
             }
             stale => {
@@ -450,7 +471,7 @@ fn run(
                     Instant::now()
                 });
                 let seed = Seed {
-                    locked: stale.as_ref(),
+                    locked: stale.as_ref().map(|locked| &locked.resolution),
                     pinned: edited
                         .as_ref()
                         .map(|edited| edited.pinned.clone())
@@ -521,6 +542,31 @@ fn run(
         // then stay live for the retry instead of being collected in between.
         projects.record(project_root)?;
 
+        let direct: BTreeSet<PackageId> =
+            resolution.roots().into_iter().map(|root| root.id).collect();
+        // Which C library this host has takes a process to find out. The
+        // packages that don't depend on the answer are asked for meanwhile.
+        let depends = |package: &ResolvedPackage| {
+            package.libc.as_ref().is_some_and(|libc| !libc.is_empty())
+                && options.platform.supports(&package.os, &package.cpu, None)
+        };
+        if resolution.packages.values().any(depends) {
+            options.platform.find_libc();
+            let either = link::plan(
+                &resolution,
+                &link::PlanOptions {
+                    platform: options.platform.without_libc(),
+                    include_development: options.include_development,
+                },
+            );
+            let ids: BTreeSet<&PackageId> = either.layout.values().collect();
+            let settled = ids
+                .into_iter()
+                .filter_map(|id| resolution.package(id))
+                .filter(|package| package.libc.as_deref() == Some(&[]));
+            fetcher.want_listed(scope, settled, &direct);
+        }
+
         // What the tree does not contain — another platform's native binary, a
         // devDependency under --production — is not waited for, and with a
         // lockfile to go by, never downloaded either. Without one, the resolve
@@ -552,8 +598,6 @@ fn run(
             .values()
             .filter_map(|id| Some((id, resolution.package(id)?)))
             .collect();
-        let direct: BTreeSet<PackageId> =
-            resolution.roots().into_iter().map(|root| root.id).collect();
         fetcher.report(&wanted);
         let started = Instant::now();
         let outcome = fetcher.finish(scope, &wanted, &direct)?;

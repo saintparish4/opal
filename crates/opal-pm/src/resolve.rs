@@ -24,6 +24,7 @@
 mod ahead;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 use std::fmt;
 use std::sync::Arc;
 
@@ -31,7 +32,7 @@ use crate::integrity::Integrity;
 use crate::manifest::{DependencyClass, Manifest, Requirement, Spec};
 use crate::name::is_package_name;
 use crate::parallel::{self, Line};
-use crate::platform::Platform;
+use crate::platform::{Platform, may_need_libc};
 use crate::progress::{Progress, Silent};
 use crate::registry::{Packument, Registry, RegistryError, VersionMetadata};
 use crate::semver::{Range, Version};
@@ -113,6 +114,9 @@ pub struct ResolvedPackage {
     /// wrong the moment it was committed and installed on that platform.
     pub os: Vec<String>,
     pub cpu: Vec<String>,
+    /// `libc` as published, or `None` if nobody has asked yet, as in a
+    /// lockfile 0.5.0 wrote. Such a package is installed as if it had none.
+    pub libc: Option<Vec<String>>,
 }
 
 /// What the root project asked for, kept so a `package.json` edit can be
@@ -307,6 +311,7 @@ pub(crate) fn resolve_onto(
     let kept = Kept::of(seed, root, options);
     let resolver = |ahead| Resolver {
         registry,
+        line,
         progress,
         ahead,
         selected: BTreeMap::new(),
@@ -327,6 +332,54 @@ pub(crate) fn resolve_onto(
         ahead.start(scope);
         resolver(Some(&ahead)).run(root, options)
     })
+}
+
+/// A version's `libc`, when its packument is enough to tell.
+fn known_libc(manifest: &Manifest) -> Option<Vec<String>> {
+    // There when a registry sends its full packuments whatever it is asked
+    // for. Its absence says nothing.
+    (!manifest.libc.is_empty() || !may_need_libc(&manifest.os, &manifest.cpu))
+        .then(|| manifest.libc.clone())
+}
+
+/// Finds out the `libc` of every package that doesn't have it yet.
+///
+/// Fails if the registry couldn't be asked about one, with the others filled
+/// in.
+pub(crate) fn complete_libc(
+    registry: &dyn Registry,
+    resolution: &mut Resolution,
+    line: &Line,
+    threads: usize,
+) -> Result<(), RegistryError> {
+    let missing: Vec<PackageId> = resolution
+        .packages
+        .values()
+        .filter(|package| package.libc.is_none())
+        .map(|package| package.id.clone())
+        .collect();
+    let Ok(found) = parallel::each(
+        &missing,
+        threads.min(missing.len()),
+        Vec::new,
+        |id, found: &mut Vec<(PackageId, Result<Vec<String>, RegistryError>)>| {
+            let _place = line.enter_first();
+            found.push((id.clone(), registry.libc(&id.name, &id.version)));
+            Ok::<(), Infallible>(())
+        },
+    );
+    let mut outcome = Ok(());
+    for (id, libc) in found.into_iter().flatten() {
+        match libc {
+            Ok(libc) => {
+                if let Some(package) = resolution.packages.get_mut(&id) {
+                    package.libc = Some(libc);
+                }
+            }
+            Err(error) => outcome = Err(error),
+        }
+    }
+    outcome
 }
 
 /// The version a package named on the command line installs at.
@@ -486,6 +539,7 @@ impl<'a> Kept<'a> {
 
 struct Resolver<'a> {
     registry: &'a dyn Registry,
+    line: &'a Line,
     progress: &'a dyn Progress,
     /// Absent when nothing is to be fetched before it is asked for.
     ahead: Option<&'a Ahead<'a>>,
@@ -689,11 +743,21 @@ impl<'a> Resolver<'a> {
             (&left.class, &left.name, &left.spec) == (&right.class, &right.name, &right.spec)
         });
 
-        Ok(Resolution {
+        let mut resolution = Resolution {
             requirements,
             packages: self.packages,
             skipped: self.skipped,
-        })
+        };
+        // Most have been asked about on the way. A registry that can't be
+        // asked is no reason to fail: the lockfile then doesn't say, and the
+        // next install finds out.
+        let _ = complete_libc(
+            self.registry,
+            &mut resolution,
+            self.line,
+            options.concurrent_requests,
+        );
+        Ok(resolution)
     }
 
     /// How many packages this level names that nothing has selected yet.
@@ -721,9 +785,12 @@ impl<'a> Resolver<'a> {
         };
         let package = &self.packages[id];
         if followed
-            && selected.platform.supports(&package.os, &package.cpu)
+            && selected.platform.supports(&package.os, &package.cpu, None)
             && self.reached.insert(id.clone())
         {
+            if package.libc.as_deref() != Some(&[]) {
+                selected.platform.find_libc();
+            }
             (selected.told)(package);
         }
     }
@@ -873,6 +940,7 @@ impl<'a> Resolver<'a> {
                 },
                 None => ResolvedPackage {
                     id,
+                    libc: known_libc(&metadata.manifest),
                     tarball: metadata.tarball,
                     integrity: metadata.integrity,
                     dependencies: Vec::new(),

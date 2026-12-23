@@ -27,6 +27,7 @@ use crate::integrity::Integrity;
 use crate::link::{Fetched, FetchedPackage};
 use crate::package::{PackageError, PackageIndex, PackageStore};
 use crate::parallel::{self, Line};
+use crate::platform::Platform;
 use crate::progress::Progress;
 use crate::registry::{BodyObserver, Registry};
 use crate::resolve::{PackageId, ResolvedPackage};
@@ -55,6 +56,7 @@ pub(crate) struct Outcome {
 pub(crate) struct Fetcher<'a> {
     registry: &'a dyn Registry,
     store: &'a PackageStore,
+    platform: &'a Platform,
     /// Shared with the resolver, whose requests go first.
     line: &'a Line,
     progress: Reports<'a>,
@@ -74,10 +76,16 @@ struct Job {
     id: PackageId,
     tarball: String,
     integrity: Integrity,
+    /// What it is built for, or `None` if that isn't known. A package asked
+    /// for before the plan was made is asked about, and not downloaded if it
+    /// is for another C library.
+    libc: Option<Vec<String>>,
 }
 
 #[derive(Default)]
 struct State {
+    /// In the finished plan, and so not to be decided about here.
+    planned: BTreeSet<PackageId>,
     asked: BTreeSet<PackageId>,
     downloads: VecDeque<Job>,
     arrived: VecDeque<(Job, Vec<u8>)>,
@@ -140,12 +148,14 @@ impl<'a> Fetcher<'a> {
     pub fn new(
         registry: &'a dyn Registry,
         store: &'a PackageStore,
+        platform: &'a Platform,
         line: &'a Line,
         progress: &'a dyn Progress,
     ) -> Self {
         Self {
             registry,
             store,
+            platform,
             line,
             progress: Reports::holding(progress),
             state: Mutex::default(),
@@ -175,15 +185,30 @@ impl<'a> Fetcher<'a> {
 
     /// Asks for a package, once however often it is called for one.
     pub fn want<'scope>(&'scope self, scope: &'scope Scope<'scope, '_>, package: &ResolvedPackage) {
+        self.ask(scope, package, false);
+    }
+
+    fn ask<'scope>(
+        &'scope self,
+        scope: &'scope Scope<'scope, '_>,
+        package: &ResolvedPackage,
+        first: bool,
+    ) {
         let mut state = self.state();
         if !state.asked.insert(package.id.clone()) {
             return;
         }
-        state.downloads.push_back(Job {
+        let job = Job {
             id: package.id.clone(),
             tarball: package.tarball.clone(),
             integrity: package.integrity.clone(),
-        });
+            libc: package.libc.clone(),
+        };
+        if first {
+            state.downloads.push_front(job);
+        } else {
+            state.downloads.push_back(job);
+        }
         let waiting = state.downloads.len();
         let grows = state.downloaders.grows(waiting, parallel::REQUESTS);
         drop(state);
@@ -199,6 +224,23 @@ impl<'a> Fetcher<'a> {
         self.progress.release(wanted);
     }
 
+    /// Asks for packages a lockfile lists, the likely large ones first, so
+    /// that none is what everything ends up waiting for. Nothing says how
+    /// large a package is, but in a tree of hundreds, the native binaries and
+    /// what the project itself depends on are nearly all of the bytes.
+    pub fn want_listed<'scope, 'p>(
+        &'scope self,
+        scope: &'scope Scope<'scope, '_>,
+        packages: impl Iterator<Item = &'p ResolvedPackage>,
+        direct: &BTreeSet<PackageId>,
+    ) {
+        for package in packages {
+            let large =
+                !package.os.is_empty() || !package.cpu.is_empty() || direct.contains(&package.id);
+            self.ask(scope, package, large);
+        }
+    }
+
     /// Waits until every package in `wanted` is in the store, asking for the
     /// ones nobody has.
     pub fn finish<'scope>(
@@ -207,18 +249,8 @@ impl<'a> Fetcher<'a> {
         wanted: &BTreeMap<&PackageId, &ResolvedPackage>,
         direct: &BTreeSet<PackageId>,
     ) -> Result<Outcome, InstallError> {
-        // The likely large ones first, so none is what everything ends up
-        // waiting for. Nothing here says how large a package is, but in a
-        // tree of hundreds, the native binaries and what the project itself
-        // depends on are nearly all of the bytes.
-        let large = |package: &ResolvedPackage| {
-            !package.os.is_empty() || !package.cpu.is_empty() || direct.contains(&package.id)
-        };
-        let (first, rest): (Vec<&ResolvedPackage>, _) =
-            wanted.values().copied().partition(|package| large(package));
-        for package in first.into_iter().chain(rest) {
-            self.want(scope, package);
-        }
+        self.state().planned = wanted.keys().map(|id| (*id).clone()).collect();
+        self.want_listed(scope, wanted.values().copied(), direct);
         let mut state = self
             .settled
             .wait_while(self.state(), |state| {
@@ -290,8 +322,9 @@ impl<'a> Fetcher<'a> {
             drop(state);
             let tarball = match self.obtain(scope, &job) {
                 Ok(Obtained::Tarball(tarball)) => tarball,
-                // Whoever has been unpacking it settles it.
-                Ok(Obtained::Streamed) => {
+                // Declined, it is as if nobody had asked. Streamed, whoever
+                // has been unpacking it settles it.
+                Ok(Obtained::Declined | Obtained::Streamed) => {
                     state = self.state();
                     continue;
                 }
@@ -346,6 +379,9 @@ impl<'a> Fetcher<'a> {
             }
             self.state().damaged.insert(job.id.clone());
         }
+        if !self.wanted_here(job) {
+            return Ok(Obtained::Declined);
+        }
         let download = Download {
             job,
             of: self,
@@ -362,6 +398,35 @@ impl<'a> Fetcher<'a> {
             }
             None => Obtained::Tarball(tarball),
         })
+    }
+
+    /// Whether to download a package, which the plan will have decided unless
+    /// it isn't made yet. Forgets the package if not.
+    fn wanted_here(&self, job: &Job) -> bool {
+        if self.state().planned.contains(&job.id) {
+            return true;
+        }
+        // A registry that can't be asked leaves it to the plan, and the plan
+        // takes a package nothing is known about.
+        let libc = match &job.libc {
+            Some(libc) => libc.clone(),
+            None => {
+                let _place = self.line.enter_first();
+                self.registry
+                    .libc(&job.id.name, &job.id.version)
+                    .unwrap_or_default()
+            }
+        };
+        if self.platform.supports_libc(&libc) {
+            return true;
+        }
+        // The plan may have been made meanwhile.
+        let mut state = self.state();
+        let planned = state.planned.contains(&job.id);
+        if !planned {
+            state.asked.remove(&job.id);
+        }
+        planned
     }
 
     /// Unpacks a package as it arrives.
@@ -444,6 +509,8 @@ impl<'a> Fetcher<'a> {
 enum Obtained {
     Stored(Stored),
     Tarball(Vec<u8>),
+    /// It is for another C library.
+    Declined,
     /// All of it has gone to whoever is unpacking it.
     Streamed,
 }

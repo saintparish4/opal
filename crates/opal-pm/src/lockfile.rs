@@ -6,11 +6,12 @@
 //! dependency moved.
 //!
 //! ```text
-//! opal-lock 3
+//! opal-lock 4
 //! require dependency express - 4.18.2 ^4.18.2
 //! require optionalDependency fsevents - - ^2.3.0
-//! pkg accepts 1.3.8 sha512-… - - https://registry.npmjs.org/accepts/-/accepts-1.3.8.tgz
-//! pkg fsevents 2.3.3 sha512-… darwin x64,arm64 https://registry.npmjs.org/…
+//! pkg accepts 1.3.8 sha512-… - - - https://registry.npmjs.org/accepts/-/accepts-1.3.8.tgz
+//! pkg fsevents 2.3.3 sha512-… darwin x64,arm64 - https://registry.npmjs.org/…
+//! pkg lightningcss-linux-x64-musl 1.32.0 sha512-… linux x64 musl https://…
 //! dep express 4.18.2 accepts - 1.3.8 - ^1.3.8
 //! dep @isaacs/cliui 8.0.2 string-width-cjs string-width 4.2.3 - npm:string-width@^4.2.0
 //! skip fsevents no version satisfies ^2.3.0
@@ -18,7 +19,7 @@
 //!
 //! Any field that can contain a space — a range like `>=1 <2`, a skip reason —
 //! is last on its line, so no escaping is needed anywhere. `-` is the empty
-//! marker: an unresolved requirement, or an unconstrained `os`/`cpu`.
+//! marker: an unresolved requirement, or an unconstrained `os`, `cpu` or `libc`.
 //!
 //! **v2** added the resolved version to `require` and `os`/`cpu` to `pkg`. Both
 //! exist so the lockfile alone determines the tree: without the first, the root
@@ -32,6 +33,13 @@
 //! and the optional flag is what lets the planner tell npm's two platform
 //! outcomes apart — a mismatched optional is skipped, a mismatched requirement
 //! is `EBADPLATFORM`.
+//!
+//! **v4** added `libc` to `pkg`, so that one of the two Linux builds a native
+//! package publishes is left out, and not installed beside the other. v3 is
+//! still read, as a lockfile that doesn't say: both are installed from it, as
+//! 0.5.0 did, until an install that may write finds out what is missing and
+//! writes v4. It is also still written, when what is missing can't be found
+//! out: an install with no network has nothing better to say than v3 does.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -42,11 +50,14 @@ use opal_core::fault::FaultPoint;
 use crate::integrity::Integrity;
 use crate::manifest::DependencyClass;
 use crate::name::is_package_name;
+use crate::platform::may_need_libc;
 use crate::resolve::{PackageId, RequirementRecord, Resolution, ResolvedEdge, ResolvedPackage};
 use crate::semver::Version;
 
 pub const LOCKFILE_NAME: &str = "opal.lock";
-pub const LOCKFILE_VERSION: u32 = 3;
+pub const LOCKFILE_VERSION: u32 = 4;
+/// The last version without `libc`.
+const WITHOUT_LIBC: u32 = 3;
 /// Stands in for a field with nothing in it, so every line keeps its shape.
 const EMPTY: &str = "-";
 /// Marks a `dep` edge its dependent tolerates the absence of.
@@ -82,9 +93,9 @@ impl LockfileError {
     /// a build that knows more than this one does.
     pub fn is_outdated_version(&self) -> bool {
         match self {
-            Self::Version { found, .. } => found
-                .parse::<u32>()
-                .is_ok_and(|found| found < LOCKFILE_VERSION),
+            Self::Version { found, .. } => {
+                found.parse::<u32>().is_ok_and(|found| found < WITHOUT_LIBC)
+            }
             _ => false,
         }
     }
@@ -101,14 +112,40 @@ pub fn path_in(project_root: &Path) -> PathBuf {
     project_root.join(LOCKFILE_NAME)
 }
 
+fn version_of(text: &str) -> Option<u32> {
+    let header = text.lines().next()?;
+    header
+        .strip_prefix("opal-lock ")
+        .unwrap_or(header)
+        .trim()
+        .parse()
+        .ok()
+}
+
 /// Reads a lockfile, or `None` if there is not one yet.
 pub fn read(path: &Path) -> Result<Option<Resolution>, LockfileError> {
+    Ok(read_locked(path)?.map(|locked| locked.resolution))
+}
+
+/// A lockfile, and which format it was in.
+pub struct Locked {
+    pub resolution: Resolution,
+    /// An earlier format, which is read for what it says and is replaced by
+    /// the next install that may write.
+    pub earlier: bool,
+}
+
+/// [`read`], for a caller that replaces an earlier format.
+pub fn read_locked(path: &Path) -> Result<Option<Locked>, LockfileError> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(source) => return Err(LockfileError::io(path, source)),
     };
-    parse(path, &text).map(Some)
+    Ok(Some(Locked {
+        resolution: parse(path, &text)?,
+        earlier: version_of(&text) != Some(LOCKFILE_VERSION),
+    }))
 }
 
 /// Writes atomically: a crash mid-resolution leaves the previous lockfile
@@ -163,7 +200,18 @@ fn representable<'a>(field: &'static str, value: &'a str) -> Result<&'a str, Loc
 }
 
 pub fn render(resolution: &Resolution) -> Result<String, LockfileError> {
-    let mut out = format!("opal-lock {LOCKFILE_VERSION}\n");
+    // One package whose `libc` isn't known makes it a lockfile that doesn't
+    // say, which the next install will do something about.
+    let says_libc = resolution
+        .packages
+        .values()
+        .all(|package| package.libc.is_some());
+    let version = if says_libc {
+        LOCKFILE_VERSION
+    } else {
+        WITHOUT_LIBC
+    };
+    let mut out = format!("opal-lock {version}\n");
 
     for requirement in &resolution.requirements {
         out.push_str(&format!(
@@ -180,14 +228,20 @@ pub fn render(resolution: &Resolution) -> Result<String, LockfileError> {
     }
     for package in resolution.packages.values() {
         out.push_str(&format!(
-            "pkg {} {} {} {} {} {}\n",
+            "pkg {} {} {} {} {} ",
             representable("package name", &package.id.name)?,
             package.id.version,
             package.integrity,
             representable("os constraint", &render_list(&package.os))?,
             representable("cpu constraint", &render_list(&package.cpu))?,
-            representable("tarball URL", &package.tarball)?
         ));
+        if says_libc {
+            let libc = render_list(package.libc.as_deref().unwrap_or_default());
+            out.push_str(representable("libc constraint", &libc)?);
+            out.push(' ');
+        }
+        out.push_str(representable("tarball URL", &package.tarball)?);
+        out.push('\n');
     }
     for package in resolution.packages.values() {
         for edge in &package.dependencies {
@@ -223,18 +277,20 @@ pub fn parse(path: &Path, text: &str) -> Result<Resolution, LockfileError> {
         message: message.to_string(),
     };
 
-    match lines.next() {
-        Some((_, header)) => {
-            let found = header.strip_prefix("opal-lock ").unwrap_or(header).trim();
-            if found != LOCKFILE_VERSION.to_string() {
+    let says_libc = match lines.next() {
+        Some((_, header)) => match version_of(text) {
+            Some(LOCKFILE_VERSION) => true,
+            Some(WITHOUT_LIBC) => false,
+            _ => {
+                let found = header.strip_prefix("opal-lock ").unwrap_or(header).trim();
                 return Err(LockfileError::Version {
                     path: path.to_path_buf(),
                     found: found.to_string(),
                 });
             }
-        }
+        },
         None => return Err(malformed(0, "empty lockfile")),
-    }
+    };
 
     let mut resolution = Resolution {
         requirements: Vec::new(),
@@ -285,13 +341,23 @@ pub fn parse(path: &Path, text: &str) -> Result<Resolution, LockfileError> {
                 });
             }
             "pkg" => {
-                let [name, version, integrity, os, cpu, tarball] =
-                    split_n::<6>(rest).ok_or_else(|| {
+                let ([name, version, integrity, os, cpu], libc, tarball) =
+                    split_pkg(rest, says_libc).ok_or_else(|| {
                         malformed(
                             number,
-                            "expected: pkg <name> <version> <integrity> <os> <cpu> <tarball>",
+                            if says_libc {
+                                "expected: pkg <name> <version> <integrity> <os> <cpu> <libc> \
+                                 <tarball>"
+                            } else {
+                                "expected: pkg <name> <version> <integrity> <os> <cpu> <tarball>"
+                            },
                         )
                     })?;
+                let (os, cpu) = (parse_list(os), parse_list(cpu));
+                let libc = match libc {
+                    Some(libc) => Some(parse_list(libc)),
+                    None => (!may_need_libc(&os, &cpu)).then(Vec::new),
+                };
                 let version = Version::parse(version)
                     .map_err(|error| malformed(number, &error.to_string()))?;
                 let integrity = Integrity::parse(integrity)
@@ -305,8 +371,9 @@ pub fn parse(path: &Path, text: &str) -> Result<Resolution, LockfileError> {
                         tarball: tarball.to_string(),
                         integrity,
                         dependencies: Vec::new(),
-                        os: parse_list(os),
-                        cpu: parse_list(cpu),
+                        os,
+                        cpu,
+                        libc,
                     },
                 );
             }
@@ -378,6 +445,18 @@ pub fn parse(path: &Path, text: &str) -> Result<Resolution, LockfileError> {
             .sort_by(|left, right| (&left.name, &left.spec).cmp(&(&right.name, &right.spec)));
     }
     Ok(resolution)
+}
+
+/// The fields of a `pkg` line: five that every version has, `libc` where there
+/// is one, and the tarball.
+fn split_pkg(text: &str, says_libc: bool) -> Option<([&str; 5], Option<&str>, &str)> {
+    if says_libc {
+        let [name, version, integrity, os, cpu, libc, tarball] = split_n(text)?;
+        Some(([name, version, integrity, os, cpu], Some(libc), tarball))
+    } else {
+        let [name, version, integrity, os, cpu, tarball] = split_n(text)?;
+        Some(([name, version, integrity, os, cpu], None, tarball))
+    }
 }
 
 /// Splits into exactly `N` fields, with the last one absorbing any remainder.
@@ -491,6 +570,7 @@ mod tests {
                 }],
                 os: Vec::new(),
                 cpu: Vec::new(),
+                libc: Some(Vec::new()),
             },
         );
         let accepts = PackageId::new("accepts", Version::new(1, 3, 8));
@@ -503,6 +583,7 @@ mod tests {
                 dependencies: Vec::new(),
                 os: vec!["darwin".to_string(), "!win32".to_string()],
                 cpu: vec!["x64".to_string(), "arm64".to_string()],
+                libc: Some(vec!["glibc".to_string()]),
             },
         );
 
@@ -551,7 +632,7 @@ mod tests {
         // BTreeMap ordering puts accepts before express, whatever order they
         // were resolved in.
         assert!(text.contains("\npkg accepts 1.3.8 "));
-        assert!(text.contains(" darwin,!win32 x64,arm64 "));
+        assert!(text.contains(" darwin,!win32 x64,arm64 glibc "));
         assert_eq!(render(&sample()).unwrap(), text);
     }
 
@@ -666,9 +747,46 @@ mod tests {
         assert!(express.os.is_empty() && express.cpu.is_empty());
     }
 
+    /// Word for word what 0.5.0 wrote: an unconstrained package, one for
+    /// Linux and one that isn't.
+    const WRITTEN_BY_0_5_0: &str = "opal-lock 3\n\
+        require dependency a - 1.0.0 ^1\n\
+        pkg a 1.0.0 sha512-Zm9v - - https://registry.example/a/-/a-1.0.0.tgz\n\
+        pkg a-darwin 1.0.0 sha512-Zm9v darwin arm64 https://registry.example/a-darwin/-/a-darwin-1.0.0.tgz\n\
+        pkg a-musl 1.0.0 sha512-Zm9v linux x64 https://registry.example/a-musl/-/a-musl-1.0.0.tgz\n\
+        dep a 1.0.0 a-darwin - 1.0.0 optional 1.0.0\n\
+        dep a 1.0.0 a-musl - 1.0.0 optional 1.0.0\n";
+
+    #[test]
+    fn test_a_lockfile_without_libc_is_read_as_one_that_does_not_say() {
+        let mut parsed = parse(Path::new("opal.lock"), WRITTEN_BY_0_5_0).expect("parses");
+        assert_eq!(version_of(WRITTEN_BY_0_5_0), Some(3));
+        let libc: Vec<Option<Vec<String>>> = parsed
+            .packages
+            .values()
+            .map(|package| package.libc.clone())
+            .collect();
+        // Only a package for Linux can have one, so only its is missing.
+        assert_eq!(libc, [Some(Vec::new()), Some(Vec::new()), None]);
+
+        // Nothing learned, nothing changed.
+        assert_eq!(render(&parsed).unwrap(), WRITTEN_BY_0_5_0);
+
+        for package in parsed.packages.values_mut() {
+            package.libc.get_or_insert(vec!["musl".to_string()]);
+        }
+        let written = render(&parsed).unwrap();
+        assert_eq!(version_of(&written), Some(4));
+        assert!(written.contains("\npkg a 1.0.0 sha512-Zm9v - - - https://"));
+        assert!(written.contains("\npkg a-musl 1.0.0 sha512-Zm9v linux x64 musl https://"));
+        assert_eq!(parse(Path::new("opal.lock"), &written).unwrap(), parsed);
+    }
+
     #[test]
     fn test_rejects_malformed_lines() {
         for text in [
+            "opal-lock 4\npkg only-a-name\n",
+            "opal-lock 4\npkg a 1.0.0 sha512-Zm9v - - https://registry.example/a.tgz\n",
             "opal-lock 3\npkg only-a-name\n",
             "opal-lock 3\nnonsense a b\n",
             "opal-lock 3\ndep ghost 1.0.0 x - 1.0.0 - ^1\n",
