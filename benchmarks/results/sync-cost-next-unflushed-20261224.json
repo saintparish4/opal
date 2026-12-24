@@ -1,0 +1,406 @@
+{
+ "mode": "asis",
+ "base": "/root/b",
+ "samples": [
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "opal 0.6.0",
+   "round": 0,
+   "wall": 5.372190130874515,
+   "phases": "resolve 790ms, fetch 4.0s, link 372ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "opal 0.6.0",
+   "round": 0,
+   "wall": 4.793807523325086,
+   "phases": "fetch 4.2s, link 385ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "sync on",
+   "round": 0,
+   "wall": 5.284132102504373,
+   "phases": "resolve 781ms, fetch 3.9s, link 388ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "sync on",
+   "round": 0,
+   "wall": 4.810649102553725,
+   "phases": "fetch 4.2s, link 404ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "no store sync",
+   "round": 0,
+   "wall": 5.260435909032822,
+   "phases": "resolve 752ms, fetch 3.9s, link 392ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "no store sync",
+   "round": 0,
+   "wall": 4.6234187157824636,
+   "phases": "fetch 4.0s, link 384ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "no sync",
+   "round": 0,
+   "wall": 5.106439491733909,
+   "phases": "resolve 713ms, fetch 3.8s, link 391ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "no sync",
+   "round": 0,
+   "wall": 4.625180465169251,
+   "phases": "fetch 4.0s, link 401ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "bun",
+   "round": 0,
+   "wall": 3.1150769274681807,
+   "phases": null
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "bun",
+   "round": 0,
+   "wall": 2.7686788523569703,
+   "phases": null
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "sync on",
+   "round": 1,
+   "wall": 5.316991250030696,
+   "phases": "resolve 752ms, fetch 3.9s, link 394ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "sync on",
+   "round": 1,
+   "wall": 4.780464732088149,
+   "phases": "fetch 4.2s, link 392ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "no store sync",
+   "round": 1,
+   "wall": 5.107736258767545,
+   "phases": "resolve 737ms, fetch 3.8s, link 385ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "no store sync",
+   "round": 1,
+   "wall": 4.7573446072638035,
+   "phases": "fetch 4.1s, link 378ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "no sync",
+   "round": 1,
+   "wall": 5.103851167485118,
+   "phases": "resolve 672ms, fetch 3.8s, link 387ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "no sync",
+   "round": 1,
+   "wall": 4.592307399958372,
+   "phases": "fetch 4.0s, link 389ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "bun",
+   "round": 1,
+   "wall": 3.207333485595882,
+   "phases": null
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "bun",
+   "round": 1,
+   "wall": 2.7243956262245774,
+   "phases": null
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "opal 0.6.0",
+   "round": 1,
+   "wall": 5.202463896013796,
+   "phases": "resolve 836ms, fetch 3.8s, link 382ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "opal 0.6.0",
+   "round": 1,
+   "wall": 4.8064675545319915,
+   "phases": "fetch 4.2s, link 386ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "no store sync",
+   "round": 2,
+   "wall": 5.163073880597949,
+   "phases": "resolve 716ms, fetch 3.8s, link 381ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "no store sync",
+   "round": 2,
+   "wall": 4.602852421812713,
+   "phases": "fetch 4.0s, link 391ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "no sync",
+   "round": 2,
+   "wall": 5.071981822140515,
+   "phases": "resolve 707ms, fetch 3.7s, link 452ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "no sync",
+   "round": 2,
+   "wall": 4.688450296409428,
+   "phases": "fetch 4.0s, link 391ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "bun",
+   "round": 2,
+   "wall": 3.180182345211506,
+   "phases": null
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "bun",
+   "round": 2,
+   "wall": 2.8708523269742727,
+   "phases": null
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "opal 0.6.0",
+   "round": 2,
+   "wall": 5.273989544250071,
+   "phases": "resolve 761ms, fetch 3.9s, link 384ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "opal 0.6.0",
+   "round": 2,
+   "wall": 4.809520028531551,
+   "phases": "fetch 4.2s, link 377ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "sync on",
+   "round": 2,
+   "wall": 5.230985213071108,
+   "phases": "resolve 677ms, fetch 4.0s, link 373ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "sync on",
+   "round": 2,
+   "wall": 4.873930676840246,
+   "phases": "fetch 4.2s, link 388ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "no sync",
+   "round": 3,
+   "wall": 5.00628103967756,
+   "phases": "resolve 701ms, fetch 3.7s, link 377ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "no sync",
+   "round": 3,
+   "wall": 4.666111865080893,
+   "phases": "fetch 4.1s, link 383ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "bun",
+   "round": 3,
+   "wall": 3.298165548592806,
+   "phases": null
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "bun",
+   "round": 3,
+   "wall": 2.854675983078778,
+   "phases": null
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "opal 0.6.0",
+   "round": 3,
+   "wall": 5.367935045622289,
+   "phases": "resolve 710ms, fetch 4.0s, link 401ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "opal 0.6.0",
+   "round": 3,
+   "wall": 4.765285844914615,
+   "phases": "fetch 4.1s, link 389ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "sync on",
+   "round": 3,
+   "wall": 5.299184151925147,
+   "phases": "resolve 713ms, fetch 4.0s, link 381ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "sync on",
+   "round": 3,
+   "wall": 4.830800097435713,
+   "phases": "fetch 4.2s, link 385ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "no store sync",
+   "round": 3,
+   "wall": 5.291492201387882,
+   "phases": "resolve 867ms, fetch 3.7s, link 477ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "no store sync",
+   "round": 3,
+   "wall": 4.728037469089031,
+   "phases": "fetch 4.1s, link 384ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "bun",
+   "round": 4,
+   "wall": 3.251515753567219,
+   "phases": null
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "bun",
+   "round": 4,
+   "wall": 2.8856199951842427,
+   "phases": null
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "opal 0.6.0",
+   "round": 4,
+   "wall": 5.343559880740941,
+   "phases": "resolve 753ms, fetch 4.0s, link 375ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "opal 0.6.0",
+   "round": 4,
+   "wall": 4.870989440008998,
+   "phases": "fetch 4.2s, link 382ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "sync on",
+   "round": 4,
+   "wall": 5.294747205451131,
+   "phases": "resolve 714ms, fetch 4.0s, link 383ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "sync on",
+   "round": 4,
+   "wall": 4.832050049677491,
+   "phases": "fetch 4.2s, link 387ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "no store sync",
+   "round": 4,
+   "wall": 5.078553815372288,
+   "phases": "resolve 758ms, fetch 3.7s, link 380ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "no store sync",
+   "round": 4,
+   "wall": 4.8278951700776815,
+   "phases": "fetch 4.2s, link 389ms"
+  },
+  {
+   "project": "next",
+   "scenario": "cold",
+   "tool": "no sync",
+   "round": 4,
+   "wall": 5.069634867832065,
+   "phases": "resolve 704ms, fetch 3.8s, link 393ms"
+  },
+  {
+   "project": "next",
+   "scenario": "ci",
+   "tool": "no sync",
+   "round": 4,
+   "wall": 4.699943854473531,
+   "phases": "fetch 4.1s, link 383ms"
+  }
+ ]
+}

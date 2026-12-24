@@ -15,6 +15,7 @@ Opal against npm, pnpm, yarn, and bun, each installing the same `package.json`. 
 - [The kill test](#the-kill-test)
 - [Syncing the store: before and after](#syncing-the-store-before-and-after)
 - [Installing with 0.6.0](#installing-with-060)
+- [What the sync costs](#what-the-sync-costs)
 - [Concurrent installs on one store](#concurrent-installs-on-one-store)
 - [The internal install benchmark](#the-internal-install-benchmark)
   - [Scaling: package count and peak memory](#scaling-package-count-and-peak-memory)
@@ -816,12 +817,52 @@ Raw samples: [`results/next-20261223-204534.json`](./results/next-20261223-20453
 | | | ci | 0.59s (0.57–0.59) | 0.54s (0.54–0.73) | 1.1 |
 | | memory | cold | 1.30s (1.20–1.41) | 1.19s (1.12–1.37) | 1.1 |
 
-- **bun is still ahead** in every Next.js scenario: by 1.1× on a first install, 1.4× on a reinstall and 1.8× on a ci install. In memory the ci install is 1.2×, so most of that last gap is what waiting for the disk costs, which bun doesn't do: a file opal has stored is on the disk before it is trusted.
+- **bun is still ahead** in every Next.js scenario: by 1.1× on a first install, 1.4× on a reinstall and 1.8× on a ci install. In memory the ci install is 1.2×. This said that waiting for the disk explained most of that difference. It doesn't: see [What the sync costs](#what-the-sync-costs).
 - **A no-op is where opal is furthest behind:** 78ms, against 10ms for bun and 15ms for pnpm. It checks every file of every package in the store before saying there is nothing to do, and asks Node which C library it has. How much each costs hasn't been measured.
 - **`add` with no metadata cached** is the slow round in its range, 1.57s. It was 10.07s for 0.5.0 on the laptop.
 - **Memory didn't improve.** A first install of the Next.js app peaks at about 620 MB, against 205 MB for bun: every package's metadata is held while resolving.
 
 **The harness changed on this day**, and reinstalls timed before it are a little unfair to opal. It made `node_modules` writable before deleting it, files included. They are hardlinks into opal's store, so every object there had been changed as far as opal could tell, and was hashed again: 0.41s to 0.95s for the warm install above, instead of 0.16s to 0.25s.
+
+## What the sync costs
+
+Opal makes sure a stored file is on the disk before giving it its name; bun makes no sync of any kind. So how much of bun's lead is that? 0.6.0 was built once more with a switch that turns its syncs off, and timed on 2026-12-24 against bun 1.5.0, taking turns.
+
+A Runpod cpu3g pod, 8 vCPU of an AMD EPYC 7702P, in US-MO-1: the type of machine under [Fast disk](#fast-disk-runpod-cpu3g-us-md-1), which had none free. fsync median 0.20 ms, registry 1 to 2 ms away. What was waiting to be written was written out before each run, so that no run paid for the one before. Medians, with min–max.
+
+| Next.js 16.3.2, nine rounds | cold | ci |
+|---|---|---|
+| 0.6.0, as released | 5.32s (5.17–5.48) | 4.82s (4.73–5.10) |
+| the build with the switch, syncs on | 5.27s (5.19–5.46) | 4.79s (4.74–4.96) |
+| without the store's syncs | 5.24s (5.09–5.42) | 4.73s (4.63–4.80) |
+| without any sync | 5.18s (5.01–5.30) | 4.74s (4.59–5.01) |
+| bun 1.5.0 | 3.15s (3.12–3.27) | 2.85s (2.68–2.90) |
+
+| | bun's lead | of which syncs | Opal ÷ bun, with and without |
+|---|---|---|---|
+| Next.js cold | 2.12s | 0.09s, 4% | 1.67× → 1.64× |
+| Next.js ci | 1.95s | 0.06s, 3% | 1.68× → 1.66× |
+| Next.js cold, nothing written out first | 2.09s | 0.22s, 11% | 1.65× → 1.58× |
+| Next.js ci, nothing written out first | 1.98s | 0.17s, 8% | 1.69× → 1.63× |
+| express cold | 76ms | 36ms, 47% | 1.36× → 1.19× |
+| express ci | 78ms | 35ms, 45% | 1.44× → 1.24× |
+
+- **On a large app the sync is not what makes the difference.** A sync is running for about half of a ci install, but beside the work and not instead of it: other packages are unpacked and downloaded meanwhile.
+- **On a small one it is nearly half**, some 35ms, because there is nothing left to do while the last one runs. Vite's React starter, in between, shows no difference larger than its noise.
+- **Two of the differences are small enough to doubt.** The Next.js ranges overlap with and without, and leaving out the last six syncs made ci no faster. That they are small is what the runs agree on.
+
+**Where the time goes instead is the kernel.** For the ci install, medians of five:
+
+| | Wall | User CPU | System CPU |
+|---|---|---|---|
+| Opal, on the disk | 4.75s | 2.5s | 21.9s |
+| bun, on the disk | 2.75s | 1.3s | 6.4s |
+| Opal, in memory | 1.96s | 2.6s | 9.1s |
+| bun, in memory | 1.51s | 1.2s | 3.0s |
+
+Opal makes 321,000 system calls for it and bun 117,000. Of opal's, 85,000 ask whether a file is in the store already and hear that it isn't: four times for each file, twice where 0.5.0 would have put it. Another 21,000 each rename a file to its key, set its mode, and set its time. bun writes a package's files where they are to stay, in a folder it renames once. How much each of these costs hasn't been measured.
+
+Raw samples: [`results/sync-cost-next-20261224.json`](./results/sync-cost-next-20261224.json), [`results/sync-cost-next-unflushed-20261224.json`](./results/sync-cost-next-unflushed-20261224.json), [`results/sync-cost-small-20261224.json`](./results/sync-cost-small-20261224.json), and in memory, where the syncs make no difference, [`results/sync-cost-next-memory-20261224.json`](./results/sync-cost-next-memory-20261224.json).
 
 ## Concurrent installs on one store
 
