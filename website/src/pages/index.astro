@@ -7,18 +7,18 @@ import Base from "../layouts/Base.astro";
   ogTitle="Opal"
   ogDescription="A package manager, runtime, test runner and bundler for JavaScript, in one binary."
 >
-  <a slot="banner" class="banner" href="/blog/opal-v0.5.0/">Opal v0.5.0 runs, tests and bundles <span>— as well as installs →</span></a>
+  <a slot="banner" class="banner" href="/blog/opal-v0.6.0/">Opal v0.6.0 installs faster <span>— and changes opal.lock →</span></a>
 
   <main id="main">
     <!-- ───────── hero ───────── -->
     <section class="wrap hero" id="top">
       <div class="hero-copy">
-        <a class="pill" href="https://github.com/saintparish4/opal/releases/tag/v0.5.0"><b>Beta</b> <span>Opal v0.5.0 released →</span></a>
+        <a class="pill" href="https://github.com/saintparish4/opal/releases/tag/v0.6.0"><b>Beta</b> <span>Opal v0.6.0 released →</span></a>
         <h1>Opal is a <em>crash&#8209;safe</em> JavaScript toolkit. One graph.</h1>
         <p class="lede">A package manager, with an early runtime, test runner and bundler, in a single binary. Use <a href="#minute"><code>opal install</code></a> in an existing Node.js project: it installs what npm would, from one store shared by every project.</p>
 
         <div id="install">
-          <p class="label">Install Opal v0.5.0</p>
+          <p class="label">Install Opal v0.6.0</p>
           <div class="slab">
             <code id="install-command">curl -fsSL https://opalx.dev/install.sh | bash</code>
             <button class="copy" data-copy="install-command" aria-label="Copy the install command" title="Copy">
@@ -50,7 +50,7 @@ import Base from "../layouts/Base.astro";
             <p class="chart-note" id="hero-caption"></p>
           </div>
           <ol class="bars" id="hero-bars" aria-live="polite"></ol>
-          <p class="chart-foot"><span id="hero-workload">Next.js 16.3.2 defaults · about 360 packages</span> · 8 vCPU Linux server, EPYC 7702P · install scripts off for every tool · median of 5 · measured 2026-12-23 with the v0.6.0-rc.1 pre-release; the installer gives you v0.5.0, which is slower · first installs and CI take longer than this, and bun is ahead there; every scenario is in the grid below <a href="https://github.com/saintparish4/opal/blob/master/benchmarks/BENCHMARKS.md">method</a></p>
+          <p class="chart-foot"><span id="hero-workload">Next.js 16.3.2 defaults · about 360 packages</span> · 8 vCPU Linux server, EPYC 7702P · install scripts off for every tool · median of 5 · measured 2026-12-23 with the v0.6.0 release candidate · first installs and CI take longer than this, and bun is ahead there; every scenario is in the grid below <a href="https://github.com/saintparish4/opal/blob/master/benchmarks/BENCHMARKS.md">method</a></p>
         </div>
       </div>
     </section>
@@ -156,29 +156,29 @@ import Base from "../layouts/Base.astro";
       <div class="terminal" aria-live="polite">
         <div class="terminal-bar"><span>● ● ●</span><span>~/my-app — opal</span><span id="step-count">01 / 06</span></div>
         <pre id="terminal-out"></pre>
-        <p class="terminal-foot"><span>Real output from Opal v0.5.0 on a 373-package Next.js app, abridged and sped up. Hover to pause.</span><button id="replay" type="button">↻ replay</button></p>
+        <p class="terminal-foot"><span>Real output from Opal v0.6.0 on a 367-package Next.js app, abridged and sped up. Hover to pause.</span><button id="replay" type="button">↻ replay</button></p>
       </div>
     </section>
 
     <!-- ───────── latest release ───────── -->
     <section class="wrap block release" id="release">
       <div>
-        <p class="label"><b class="version">v0.5.0</b> Latest release · December 2026</p>
-        <h2>Opal runs, tests and bundles.</h2>
-        <p class="lede">v0.5.0 adds three early tools to the package manager: <code>opal run</code>, <code>opal test</code> and <code>opal build</code>. It also fixes bundles that included packages such as gsap or three.js: if you built one with an earlier version, rebuild it.</p>
+        <p class="label"><b class="version">v0.6.0</b> Latest release · December 2026</p>
+        <h2>Installs that don't wait.</h2>
+        <p class="lede">v0.6.0 reinstalls a Next.js app in 0.5 s where v0.5.0 took 1.8 s, and does a first install in 4.8 s instead of 8.4 s. It changes the <code>opal.lock</code> format: every lockfile v0.5.0 wrote still works, but v0.5.0 can't read the new ones.</p>
         <div class="actions">
-          <a class="btn" href="/blog/opal-v0.5.0/">Read the release notes →</a>
+          <a class="btn" href="/blog/opal-v0.6.0/">Read the release notes →</a>
           <code class="cli-pill">opal upgrade</code>
         </div>
       </div>
       <div>
         <ul class="notes">
-          <li><a href="/blog/opal-v0.5.0/#run"><span><code>opal run</code> runs scripts, and JavaScript and TypeScript files</span></a></li>
-          <li><a href="/blog/opal-v0.5.0/#test"><span><code>opal test</code> runs Jest and Vitest suites</span></a></li>
-          <li><a href="/blog/opal-v0.5.0/#build"><span><code>opal build</code> bundles for Node and browsers</span></a></li>
-          <li><a href="/blog/opal-v0.5.0/#fixed"><span>Fixed: bundles that dropped code gsap and three.js need</span></a></li>
-          <li><a href="/blog/opal-v0.5.0/#security"><span>Three advisories in the JSON parser cleared</span></a></li>
-          <li><a href="/blog/opal-v0.5.0/#breaking"><span>Breaking: <code>opal x</code> passes on every option after the package</span></a></li>
+          <li><a href="/blog/opal-v0.6.0/#breaking"><span>Breaking: <code>opal.lock</code> is version 4, so upgrade a team together</span></a></li>
+          <li><a href="/blog/opal-v0.6.0/#speed"><span>First installs, CI installs and reinstalls are faster</span></a></li>
+          <li><a href="/blog/opal-v0.6.0/#libc"><span>Only the builds for your C library are installed</span></a></li>
+          <li><a href="/blog/opal-v0.6.0/#changed"><span>Packages are stored while others download</span></a></li>
+          <li><a href="/blog/opal-v0.6.0/#crash-safety"><span>Killed 131 times mid-install, and recovered every time</span></a></li>
+          <li><a href="/blog/opal-v0.6.0/#fixed"><span>Fixed: damaged cached metadata is fetched again</span></a></li>
         </ul>
         <a class="all-releases" href="/blog/">All releases →</a>
       </div>
@@ -200,12 +200,12 @@ import Base from "../layouts/Base.astro";
         <article>
           <p class="figure">332<span>kills</span></p>
           <h3>Kill it anywhere</h3>
-          <p>Every write is atomic and the linker is a reconciler. In one soak, 332 SIGKILLs interrupted a running install; re-running converged on a clean tree every time. Against the real registry, 645 more did the same across express and a Next.js app, 131 of them with the v0.6.0-rc.1 binary.</p>
+          <p>Every write is atomic and the linker is a reconciler. In one soak, 332 SIGKILLs interrupted a running install; re-running converged on a clean tree every time. Against the real registry, 645 more did the same across express and a Next.js app, 131 of them with the v0.6.0 release candidate.</p>
         </article>
         <article>
           <p class="figure">39<span>MB</span></p>
           <h3>Small while it works</h3>
-          <p>Peak memory installing express was 39 MB, against 134 MB for npm and 22 MB for bun: second lowest of the five. On a Next.js app it was third, 630 MB against bun's 282 MB and npm's 487 MB. Measured with v0.6.0-rc.1 on the machine the charts below come from.</p>
+          <p>Peak memory installing express was 39 MB, against 134 MB for npm and 22 MB for bun: second lowest of the five. On a Next.js app it was third, 630 MB against bun's 282 MB and npm's 487 MB. Measured with the v0.6.0 release candidate on the machine the charts below come from.</p>
         </article>
         <article>
           <p class="figure">1<span>store</span></p>
@@ -221,7 +221,7 @@ import Base from "../layouts/Base.astro";
         <div>
           <p class="label dot">opal install</p>
           <h2>Faster than npm in every chart. bun still leads most.</h2>
-          <p class="lede">These are the v0.6.0 release candidate against the newest npm, pnpm, yarn and bun at their defaults. The installer gives you v0.5.0, which took 1.5 to 3.6 times as long to install the Next.js app on the same machine; <code>opal upgrade v0.6.0-rc.1</code> gets you this one. Opal reinstalls a Next.js app fastest of the five here. bun is ahead on first installs and in CI, and pnpm is too on the Next.js app.</p>
+          <p class="lede">Opal v0.6.0 against the newest npm, pnpm, yarn and bun at their defaults: a first install, CI with and without its cache, a reinstall, a no-op, adding one package, and what a second copy costs on disk. Opal reinstalls a Next.js app fastest of the five here. bun is ahead on first installs and in CI, and pnpm is too on the Next.js app.</p>
         </div>
         <div class="actions">
           <a class="btn" href="#install">opal install →</a>
@@ -229,7 +229,7 @@ import Base from "../layouts/Base.astro";
         </div>
       </div>
       <div class="grid-charts" id="grid-charts"></div>
-      <p class="fine wide">Measured 2026-12-23 on a Runpod cloud server in Maryland (8 vCPU of an AMD EPYC 7702P, 32 GB, a fast disk, 2 to 3 ms from the registry) with the published v0.6.0-rc.1 pre-release, npm 12.2.3, pnpm 12.30.1, yarn 1.22.22 and bun 1.5.0, five rounds each. One machine and one session. On a second one, with a slow disk and a poor network, Opal was again ahead of npm on the Next.js app in every scenario, and behind it on a CI install of express. Both are in the <a href="https://github.com/saintparish4/opal/blob/master/benchmarks/BENCHMARKS.md">benchmark notes</a> with the method and full ranges, and the <a href="https://github.com/saintparish4/opal/tree/master/benchmarks/results">raw samples</a> are in the repository.</p>
+      <p class="fine wide">Measured 2026-12-23 on a Runpod cloud server in Maryland (8 vCPU of an AMD EPYC 7702P, 32 GB, a fast disk, 2 to 3 ms from the registry) with v0.6.0-rc.1, the release candidate that became v0.6.0 with no change but its version number, npm 12.2.3, pnpm 12.30.1, yarn 1.22.22 and bun 1.5.0, five rounds each. One machine and one session. On a second one, with a slow disk and a poor network, Opal was again ahead of npm on the Next.js app in every scenario, and behind it on a CI install of express. Both are in the <a href="https://github.com/saintparish4/opal/blob/master/benchmarks/BENCHMARKS.md">benchmark notes</a> with the method and full ranges, and the <a href="https://github.com/saintparish4/opal/tree/master/benchmarks/results">raw samples</a> are in the repository.</p>
     </section>
 
     <!-- ───────── limits ───────── -->
@@ -246,8 +246,8 @@ import Base from "../layouts/Base.astro";
         <li><strong>No <code>update</code> yet.</strong> <code>opal add</code> and <code>opal remove</code> change one dependency and keep the rest of the lockfile where it is; delete <code>opal.lock</code> to re-resolve everything. <code>--peer</code>, <code>--global</code>, and adding to a folder with no <code>package.json</code> aren't supported. Commands that aren't built aren't in the binary.</li>
         <li><strong><code>opal run</code> can't run a server.</strong> <code>http</code>, <code>net</code>, <code>crypto</code>, <code>child_process</code> and <code>url</code> aren't built, and a file that needs one fails with an error that says so. Your <code>package.json</code> scripts run on Node, as before.</li>
         <li><strong><code>opal test</code> doesn't run every suite.</strong> There are no fake timers or custom environments. On hono's suite it passes 3,500 of the 5,713 tests that Vitest passes.</li>
-        <li><strong>In v0.5.0, CI installs of a large app are slower than npm's.</strong> With a lockfile and an empty cache, a Next.js install is 1.3× slower than npm on a fast disk, and v0.4.3 was 3.4× slower on a cloud machine with a slow one. v0.6.0-rc.1 fixes that: it is 2.4× faster than npm in the chart above, and 1.8× slower than bun.</li>
-        <li><strong><code>opal add</code> with nothing cached asks the registry about every package.</strong> On a Next.js app that takes 5–10s with v0.5.0, as on a machine that installed from a lockfile. With metadata cached, however old, an add takes about half a second.</li>
+        <li><strong>First installs and CI installs are slower than bun's.</strong> With nothing cached, a Next.js app takes 1.7× as long as with bun, and 1.8× with a lockfile. pnpm is ahead there too. A reinstall was faster than bun's on two of the three servers it was measured on.</li>
+        <li><strong><code>opal add</code> with nothing cached asks the registry about every package.</strong> On a Next.js app that took 1.6s on a cloud server, and is slower on a slower connection. With metadata cached, however old, an add takes about half a second.</li>
       </ul>
       <a class="next" href="https://github.com/saintparish4/opal#limitations">The full list of limitations →</a>
     </section>

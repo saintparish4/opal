@@ -1,8 +1,8 @@
 // Medians from "Fast disk" in the v0.6.0-rc.1 section of
-// benchmarks/BENCHMARKS.md, 2026-12-23: the published pre-release. Times in
-// seconds; DISK is megabytes. Keep in step with that file.
+// benchmarks/BENCHMARKS.md, 2026-12-23: the candidate that became v0.6.0 with
+// no change but its version number. Times in seconds; DISK is megabytes. Keep in step with that file.
 const TOOLS = [
-  { name: "opal", version: "v0.6.0-rc.1" },
+  { name: "opal", version: "v0.6.0" },
   { name: "npm", version: "v12.2.3" },
   { name: "pnpm", version: "v12.30.1" },
   { name: "yarn", version: "v1.22.22" },

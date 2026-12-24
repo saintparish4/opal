@@ -91,6 +91,7 @@ import Base from "../../layouts/Base.astro";
           <li><a href="#v0.4.2"><span class="toc-version">0.4.2</span> <span class="toc-date">(2026-11-18)</span> <span class="toc-title">A security release: a dependency whose name is a path is refused.</span></a></li>
           <li><a href="#v0.4.3"><span class="toc-version">0.4.3</span> <span class="toc-date">(2026-11-23)</span> <span class="toc-title">A security release: a lockfile can no longer choose where a tarball comes from.</span></a></li>
           <li><a href="#v0.5.0"><span class="toc-version">0.5.0</span> <span class="toc-date">(2026-12-23)</span> <span class="toc-title">Opal runs JavaScript and TypeScript files, runs Jest and Vitest suites, and bundles.</span></a></li>
+          <li><a href="#v0.6.0"><span class="toc-version">0.6.0</span> <span class="toc-date">(2026-12-24)</span> <span class="toc-title">Installs that don't wait for one step before starting the next, and a lockfile that knows your C library.</span></a></li>
         </ol>
       </nav>
       <ol class="chapters">
@@ -426,6 +427,44 @@ import Base from "../../layouts/Base.astro";
                 <li><code>opal graph</code> no longer aborts with a stack overflow on a deeply nested module. It parsed on the main thread's 8 MiB, which overflowed at about 20,000 chained <code>?:</code>, a program Node runs; it now parses each module on a stack sized to the file, as <code>opal build</code> does. A module whose brackets nest more than 4,000 deep is not parsed, so its imports are not followed, and <code>--json</code> lists it under <code>diagnostics</code>.</li>
                 <li><code>opal run</code> of a TypeScript file nested deeper than the main thread's stack holds (20,000 chained <code>?:</code>, say) no longer aborts with a stack overflow: its types are stripped on a stack sized to the file. Nesting deeper than V8 compiles then fails with V8's <code>RangeError</code>, as the same file does as JavaScript, under Node too.</li>
                 <li><code>opal graph</code> resolves <code>pkg/sub</code>, in a package with no <code>package.json</code>, to the subpath; it gave the package's index. A relative specifier ending in <code>/</code>, or <code>.</code> or <code>..</code>, now resolves to a directory only, as in Node and TypeScript; <code>import "."</code> could pick a sibling <code>src.ts</code> over <code>src/index.ts</code>. Graphs cached by earlier versions are resolved again once.</li>
+              </ul>
+            </div>
+          </article>
+        </li>
+        <li class="chapter" id="v0.6.0" data-version="0.6.0">
+          <article aria-labelledby="ch-0.6.0">
+            <header class="chapter-head">
+              <h2 id="ch-0.6.0"><a href="https://github.com/saintparish4/opal/releases/tag/v0.6.0">0.6.0</a> <span class="chapter-date">(2026-12-24)</span></h2>
+            </header>
+            <figure class="plate ornament">
+              <svg viewBox="0 0 400 300" role="img" aria-label="An ornament: a cut stone within a laurel wreath tied with a ribbon"><use href="#plate-ornament"/></svg>
+            </figure>
+            <div class="chapter-text">
+              <p class="incipit">A release about how long <code>opal install</code> takes. For a Next.js app on a cloud machine with a slow disk, against 0.5.0 on the same machine: a first install went from 10.5 s to 2.3 s, a CI install from 7.2 s to 1.5 s, and a reinstall from 0.66 s to 0.17 s. It is still behind bun, by 1.1 to 1.8 times there. It changes the <code>opal.lock</code> format; read <strong>Breaking</strong> before upgrading a project you share.</p>
+              <h3>Breaking</h3>
+              <ul>
+                <li><strong><code>opal.lock</code> is now version 4</strong>, which records the C library (<code>libc</code>) each package is built for, beside its <code>os</code> and <code>cpu</code>. No lockfile written by 0.5.0 is refused. <code>opal install --frozen-lockfile</code> installs from one as 0.5.0 did and leaves it alone. The next plain <code>opal install</code> writes the new version and changes nothing else in it: commit that. Opal 0.5.0 and earlier refuse a version 4 lockfile, so upgrade everyone who shares one together.</li>
+              </ul>
+              <h3>Added</h3>
+              <ul>
+                <li><strong>Only the builds for your C library are installed.</strong> A native package publishes one Linux build for glibc and one for musl, and opal installed both. On a Next.js app that was six packages and 129 MB more than npm, pnpm and bun install. Which one a machine has is what Node's own report says, then what <code>ldd</code> says, then whether there is a musl loader. A required package that is only built for the other one is an error, as in npm.</li>
+              </ul>
+              <h3>Changed</h3>
+              <ul>
+                <li><strong>First installs no longer wait for the slowest answer at each level of the tree.</strong> A package's dependencies are looked up the moment its metadata arrives, and packages start downloading while the rest is still being resolved. The versions chosen are the same.</li>
+                <li><strong>Packages are stored while others download</strong>, by threads of their own, and one of 2 MB or more is unpacked while it arrives. None of its files enter the store before all of it has been checked.</li>
+                <li><strong>Reinstalls no longer read 190 MB of metadata.</strong> <code>opal install</code> parsed the registry's JSON for every package to find out which are deprecated. Cached metadata now has a small index in front of it, which is all that is read.</li>
+                <li><strong>Large packages are linked by several threads.</strong> <code>next</code> alone is 9,700 of the 21,500 files in a Next.js app.</li>
+                <li><strong>First installs and CI installs no longer wait on the disk for every file.</strong> Each file stored was synced to disk, read back, and had its folder synced after it: 44,000 syncs for a Next.js app. A package's files are now written together and made durable by one sync, which packages finishing together share. (<a href="https://github.com/saintparish4/opal/issues/33">#33</a>)</li>
+                <li><strong>The store's promise is written down, and is slightly smaller.</strong> A file in the store is whole whatever happens to the machine, a power cut included, as before. The last packages stored before a power cut may be missing afterwards, and are downloaded again.</li>
+                <li><strong>The store has one level of folders instead of two.</strong> It made 16,500 folders for the files of a Next.js app. What an earlier version stored is still used. An earlier version doesn't see what this one stores, and downloads it again.</li>
+                <li><strong>64 requests to the registry at a time</strong>, up from 16, as many as bun and pnpm use, and the registry's address is looked up once instead of before every request.</li>
+                <li><strong>The download is a third smaller.</strong> The binary has no symbol table, and each release also has an <code>.tar.xz</code>, which <code>install.sh</code> uses where there is <code>xz</code>. <code>opal upgrade</code> still uses the <code>.tar.gz</code>.</li>
+              </ul>
+              <h3>Fixed</h3>
+              <ul>
+                <li>A damaged entry in the package metadata cache is noticed and fetched again. It used to fail every <code>opal add</code> that needed the package until the cache was deleted. Entries written by earlier versions are fetched again once.</li>
+                <li>What a killed install was in the middle of storing is removed by the next install, instead of staying in the cache until <code>opal cache gc</code>.</li>
               </ul>
             </div>
           </article>
