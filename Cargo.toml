@@ -55,7 +55,7 @@ sha1 = "0.11.0"
 # pipeline, and no OpenSSL system dependency for the single static binary.
 # ~3.4 and not ^3.4: the hook that keeps looked-up addresses is outside its semver
 # promise, so a minor release is taken by hand.
-ureq = "~3.4.0"
+ureq = "~3.6.0"
 # Progress rendering for opal-cli only. Drawing a bar in place is terminal
 # capability detection, cursor control, redraw throttling and width handling —
 # not the hundred lines of escape codes it looks like. A full TUI framework
